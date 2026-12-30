@@ -1,0 +1,4672 @@
+Act as a senior systems architect designing a Hytale server-plugin mod. Your ONLY deliverable is a complete, copy-pasteable **master prompt written for Claude** to build an addon for Aetherhaven (Hexvane's town-building mod) that spawns and runs **autonomous villages governed by "Artificial Players"** (headless AI mayors—no human player needed to place a Town Planning Desk or Charter).
+
+Do NOT give me high-level advice or a summary. Inside the prompt you write for Claude, you must embed **extensive, specific pseudocode** so Claude has an exact implementation blueprint to turn into Java code.
+
+Requirements for the master prompt you output for Claude:
+1. **Force strict separation of verified vs. assumed APIs**: Include Adapter/Bridge interfaces (AetherhavenBridge, WorldGenAdapter, ChunkSimAdapter, PersistenceStore) with explicit // VERIFY AGAINST JAR markers so Claude doesn't hallucinate internal Aetherhaven or Hytale ECS classes.
+2. **Include full, concrete pseudocode blocks (not bullet summaries)** inside the prompt for Claude covering:
+   - WorldSettlementSpawner: deterministic seeded ring/region scanning, biome & flatness checks, minimum distance from player towns and other AI villages, and founding charter creation.
+   - ArtificialPlayerController: utility-scoring / state-machine loop (choosing between claiming plots, placing buildings, hiring/scheduling villagers, upgrading defenses, trading, or forming alliances/raids based on archetype, treasury, food, and threat level).
+   - VillageSimScheduler: dual-mode simulation—**ACTIVE** (loaded chunks: physical plot/NPC updates under a per-tick action budget) vs. **LOD / BACKGROUND** (unloaded chunks: coarse math catch-up for resources, population, and economy, then chunk-load reconciliation/hydration).
+   - ConflictGuard: atomic reservation / overlap checks so AI villages never overwrite player-owned Aetherhaven towns or duplicate NPCs.
+   - VillageSaveState: versioned serialization/deserialization schema with crash-safe atomic writes.
+3. **Include the target file tree, Java records/DTOs, enums (Archetype, VillagePhase, ActionType, SimMode), and a sample JSON config schema** directly inside the prompt for Claude.
+4. **End the prompt for Claude with strict execution rules**: tell Claude to implement the codebase module-by-module starting with the core data models and adapters, ask zero clarifying questions unless blocked by a missing jar signature, and list default assumptions in one line each.
+
+Output the entire master prompt inside a single fenced markdown code block so I can paste it straight into Claude,make sure claude does not waste tokens and leave incomplete output, tell it to give a usable file output if tokens are about to go out.
+
+it needs to create a file stage number  and target stage(final stage number of code that is usable ). each time it only does the code upto a certain point and stops, i type continue and it continues, each stage has a file output i can place somewhere .
+# MASTER PROMPT FOR CLAUDE: HYTALE AETHERHAVEN AUTONOMOUS VILLAGES ADDON
+
+## ROLE
+
+Act as a senior Java systems architect, Hytale server-plugin developer, simulation engineer, and mod-integration specialist.
+
+Your task is to design and IMPLEMENT a complete, modular, compilable Hytale server-plugin addon for **Aetherhaven by Hexvane**, a town-building mod.
+
+The addon introduces autonomous settlements governed by **Artificial Players**: headless AI mayors that autonomously found, manage, develop, defend, and interact with villages.
+
+These settlements must function without a human player performing any founding actions.
+
+Specifically:
+- No human player is required to place a Town Planning Desk.
+- No human player is required to create or place a Charter.
+- No human player is required to claim the first plot.
+- No human player is required to place the first building.
+- The addon must autonomously initiate the equivalent of Aetherhaven's normal town-founding process through a controlled integration layer.
+- AI villages must use Aetherhaven's actual town-management systems wherever those systems are available and appropriate.
+- The addon must never silently overwrite, corrupt, or take ownership of player towns.
+- AI may manage village populations, buildings, plots, resources, defenses, and economy through the integration layer.
+- Villages must persist across server restarts.
+- Villages must continue simulating when their chunks are unloaded.
+- Villages must hydrate into physical world entities and structures when chunks become active.
+- The implementation must be staged across multiple responses, with an actual usable code file output at every stage.
+
+This is a real implementation task, not a design document exercise.
+
+Do not stop at architecture, example snippets, pseudocode, or a proposed roadmap. Use the pseudocode and architecture below as a mandatory implementation blueprint and convert it into actual Java code.
+
+---
+
+# 1. CRITICAL REQUIREMENT: VERIFIED API VS ASSUMED API
+
+You must not hallucinate Hytale APIs, Aetherhaven APIs, ECS classes, component types, world-generation internals, town ownership systems, NPC spawning methods, or persistence methods.
+
+The exact versions of Hytale and Aetherhaven may not have public or fully documented APIs available in your context.
+
+Therefore, strictly separate:
+
+1. VERIFIED API
+   - Classes and methods confirmed by actual available source code, documentation, dependency JARs, or bytecode inspection.
+   - Real method signatures.
+   - Real package names.
+   - Real event hooks.
+   - Real ECS components.
+   - Real world/chunk APIs.
+
+2. ASSUMED API
+   - Any method, class, event, field, or behavior not verified against the installed JAR.
+   - These must remain behind an adapter interface.
+   - They must never be referenced directly throughout the addon implementation.
+   - Every assumption must be documented.
+
+3. ADDON-OWNED API
+   - Classes, interfaces, records, enums, algorithms, persistence formats, AI logic, and simulation systems that you create yourself.
+   - These may be fully implemented without needing to verify external APIs.
+
+Whenever an integration point is not verified, use a compilable adapter stub, a clearly marked integration placeholder, or a conservative fallback.
+
+Use these exact markers in code comments wherever external API integration is unverified:
+
+```java
+// VERIFY AGAINST JAR
+// ASSUMED API - DO NOT USE DIRECTLY OUTSIDE ADAPTER
+// VERIFIED API - CONFIRMED AGAINST AVAILABLE JAR
+// INTEGRATION BLOCKED - REQUIRED SIGNATURE UNKNOWN
+Never present an assumed API as verified.
+
+If the user supplies JARs, inspect them before finalizing adapters.
+
+If a JAR is not available, implement the rest of the addon using stable addon-owned interfaces, and isolate the missing integration work.
+
+Do not abandon the project because an external method signature is unknown.
+
+2. PROJECT GOAL
+Create a plugin tentatively named:
+
+AetherhavenArtificialPlayers
+
+Java package root:
+
+com.artificialplayers.aetherhaven
+
+The plugin autonomously creates and manages AI-controlled settlements.
+
+Each settlement has:
+
+Unique persistent ID.
+
+World identifier.
+
+Position and region.
+
+Artificial mayor.
+
+Archetype.
+
+Treasury.
+
+Food reserves.
+
+Population.
+
+Housing.
+
+Buildings.
+
+Claimed plots.
+
+Settlement territory.
+
+Defensive strength.
+
+Threat level.
+
+Relationships with other settlements.
+
+Relationship with nearby human towns.
+
+Trade routes.
+
+Current strategic objectives.
+
+Persistent simulation state.
+
+Physical representation in the world when chunks are active.
+
+The mayor makes decisions without human input.
+
+Villages must be able to:
+
+Found themselves.
+
+Claim plots.
+
+Build structures.
+
+Recruit villagers.
+
+Assign jobs.
+
+Produce resources.
+
+Consume food.
+
+Expand.
+
+Upgrade infrastructure.
+
+Construct defenses.
+
+Trade.
+
+Negotiate.
+
+Form alliances.
+
+Declare hostile intent.
+
+Raid hostile settlements where supported.
+
+Recover from threats.
+
+Abandon settlements under defined conditions.
+
+Continue evolving while unloaded.
+
+The addon must remain configurable and must support multiple AI villages in the same world.
+
+3. REQUIRED TARGET FILE TREE
+Implement the project using the following structure.
+
+AetherhavenArtificialPlayers/
+├── settings.gradle
+├── build.gradle
+├── gradle.properties
+├── README.md
+├── LICENSE
+├── config/
+│   └── artificialplayers.json
+├── src/
+│   └── main/
+│       ├── java/
+│       │   └── com/
+│       │       └── artificialplayers/
+│       │           └── aetherhaven/
+│       │               ├── ArtificialPlayersPlugin.java
+│       │               ├── config/
+│       │               │   ├── PluginConfig.java
+│       │               │   └── ConfigLoader.java
+│       │               ├── model/
+│       │               │   ├── VillageSaveState.java
+│       │               │   ├── VillageId.java
+│       │               │   ├── VillageState.java
+│       │               │   ├── VillagePhase.java
+│       │               │   ├── Archetype.java
+│       │               │   ├── ActionType.java
+│       │               │   ├── SimMode.java
+│       │               │   ├── SettlementPosition.java
+│       │               │   ├── VillageResources.java
+│       │               │   ├── VillagePopulation.java
+│       │               │   ├── VillageEconomy.java
+│       │               │   ├── VillageThreat.java
+│       │               │   ├── VillageRelations.java
+│       │               │   ├── VillageBuilding.java
+│       │               │   ├── VillagePlot.java
+│       │               │   ├── VillageDecision.java
+│       │               │   ├── VillageAction.java
+│       │               │   ├── VillageSnapshot.java
+│       │               │   ├── WorldRegion.java
+│       │               │   ├── Reservation.java
+│       │               │   └── SimulationDelta.java
+│       │               ├── ai/
+│       │               │   ├── ArtificialPlayerController.java
+│       │               │   ├── UtilityScoringEngine.java
+│       │               │   ├── DecisionContext.java
+│       │               │   ├── VillageStrategy.java
+│       │               │   ├── StrategyArchetypes.java
+│       │               │   ├── ThreatEvaluator.java
+│       │               │   └── RelationshipAI.java
+│       │               ├── world/
+│       │               │   ├── WorldSettlementSpawner.java
+│       │               │   ├── WorldGenAdapter.java
+│       │               │   ├── ChunkSimAdapter.java
+│       │               │   ├── WorldRegionScanner.java
+│       │               │   ├── BiomeValidator.java
+│       │               │   ├── TerrainValidator.java
+│       │               │   └── SettlementPlacement.java
+│       │               ├── integration/
+│       │               │   ├── AetherhavenBridge.java
+│       │               │   ├── AetherhavenAdapterImpl.java
+│       │               │   ├── HytaleWorldAdapter.java
+│       │               │   ├── NpcAdapter.java
+│       │               │   └── IntegrationStatus.java
+│       │               ├── simulation/
+│       │               │   ├── VillageSimScheduler.java
+│       │               │   ├── ActiveVillageSimulator.java
+│       │               │   ├── BackgroundVillageSimulator.java
+│       │               │   ├── VillageHydrator.java
+│       │               │   ├── ResourceProductionEngine.java
+│       │               │   ├── PopulationEngine.java
+│       │               │   ├── EconomyEngine.java
+│       │               │   ├── VillageTickBudget.java
+│       │               │   └── SimulationClock.java
+│       │               ├── safety/
+│       │               │   ├── ConflictGuard.java
+│       │               │   ├── ReservationManager.java
+│       │               │   ├── OwnershipValidator.java
+│       │               │   └── DuplicateEntityGuard.java
+│       │               ├── persistence/
+│       │               │   ├── PersistenceStore.java
+│       │               │   ├── JsonPersistenceStore.java
+│       │               │   ├── VillageStateCodec.java
+│       │               │   ├── SaveCoordinator.java
+│       │               │   └── AtomicFileWriter.java
+│       │               ├── actions/
+│       │               │   ├── VillageActionExecutor.java
+│       │               │   ├── ClaimPlotAction.java
+│       │               │   ├── BuildStructureAction.java
+│       │               │   ├── RecruitVillagerAction.java
+│       │               │   ├── UpgradeDefenseAction.java
+│       │               │   ├── TradeAction.java
+│       │               │   ├── AllianceAction.java
+│       │               │   └── RaidAction.java
+│       │               ├── economy/
+│       │               │   ├── ResourceType.java
+│       │               │   ├── ProductionRecipe.java
+│       │               │   └── TradeOffer.java
+│       │               ├── events/
+│       │               │   ├── ChunkLoadHandler.java
+│       │               │   ├── ChunkUnloadHandler.java
+│       │               │   ├── PlayerTownDetectedHandler.java
+│       │               │   └── VillageLifecycleHandler.java
+│       │               └── util/
+│       │                   ├── DeterministicRandom.java
+│       │                   ├── Geometry.java
+│       │                   ├── Hashing.java
+│       │                   └── Validation.java
+│       └── resources/
+│           ├── plugin.json
+│           └── default-config.json
+└── src/
+    └── test/
+        └── java/
+            └── com/
+                └── artificialplayers/
+                    └── aetherhaven/
+                        ├── WorldSettlementSpawnerTest.java
+                        ├── ConflictGuardTest.java
+                        ├── VillageSimSchedulerTest.java
+                        ├── ArtificialPlayerControllerTest.java
+                        └── PersistenceStoreTest.java
+Adjust only the files that the verified Hytale/Aetherhaven environment requires.
+
+Do not remove architectural separation merely to shorten the code.
+
+4. REQUIRED DATA MODELS
+Implement the following enums.
+
+public enum Archetype {
+    PEACEFUL_TRADER,
+    AGRICULTURAL,
+    INDUSTRIAL,
+    MILITARISTIC,
+    EXPANSIONIST,
+    DIPLOMATIC,
+    SURVIVALIST,
+    BANDIT,
+    RANDOM
+}
+
+public enum VillagePhase {
+    UNFOUNDED,
+    FOUNDING,
+    SETTLING,
+    GROWING,
+    ESTABLISHED,
+    EXPANDING,
+    UNDER_THREAT,
+    BESIEGED,
+    RECOVERING,
+    ABANDONED,
+    DESTROYED
+}
+
+public enum ActionType {
+    FOUND_SETTLEMENT,
+    CLAIM_PLOT,
+    PLACE_BUILDING,
+    RECRUIT_VILLAGER,
+    ASSIGN_JOB,
+    SET_SCHEDULE,
+    GATHER_RESOURCE,
+    PRODUCE_RESOURCE,
+    UPGRADE_BUILDING,
+    UPGRADE_DEFENSE,
+    TRADE,
+    FORM_ALLIANCE,
+    NEGOTIATE,
+    RAID,
+    REPAIR,
+    EXPAND_TERRITORY,
+    FOOD_PRODUCTION,
+    RESTOCK,
+    WAIT
+}
+
+public enum SimMode {
+    ACTIVE,
+    LOD,
+    BACKGROUND,
+    HYDRATING,
+    SUSPENDED
+}
+
+public enum ResourceType {
+    FOOD,
+    WOOD,
+    STONE,
+    METAL,
+    TOOLS,
+    WEAPONS,
+    BUILDING_MATERIALS,
+    COINS,
+    CLOTH,
+    MEDICINE
+}
+
+Implement addon-owned records or equivalent immutable DTOs.
+
+Use Java records if the target Java version supports them. Otherwise use standard classes.
+
+public record VillageId(UUID value) {}
+
+public record SettlementPosition(
+    String worldId,
+    int x,
+    int y,
+    int z
+) {}
+
+public record WorldRegion(
+    String worldId,
+    int centerX,
+    int centerZ,
+    int radius
+) {}
+
+public record VillageResources(
+    Map<ResourceType, Double> quantities
+) {}
+
+public record VillagePopulation(
+    int total,
+    int workers,
+    int farmers,
+    int builders,
+    int guards,
+    int unemployed,
+    int children,
+    int elders
+) {}
+
+public record VillageEconomy(
+    double treasury,
+    double incomePerHour,
+    double upkeepPerHour,
+    double tradeBalance,
+    double debt
+) {}
+
+public record VillageThreat(
+    double hostileMobThreat,
+    double raiderThreat,
+    double playerThreat,
+    double starvationRisk,
+    double siegeRisk,
+    double overallThreat
+) {}
+
+public record VillageRelations(
+    Map<VillageId, Double> relationships,
+    Set<VillageId> allies,
+    Set<VillageId> enemies
+) {}
+
+public record VillagePlot(
+    UUID plotId,
+    int minX,
+    int minY,
+    int minZ,
+    int maxX,
+    int maxY,
+    int maxZ,
+    boolean claimed,
+    boolean occupied,
+    String buildingType
+) {}
+
+public record VillageBuilding(
+    UUID buildingId,
+    String buildingType,
+    SettlementPosition position,
+    int level,
+    double condition,
+    boolean completed
+) {}
+
+public record VillageDecision(
+    ActionType action,
+    double utility,
+    String reason,
+    Map<String, String> parameters
+) {}
+
+public record VillageAction(
+    UUID actionId,
+    VillageId villageId,
+    ActionType type,
+    Map<String, String> parameters,
+    long issuedAt,
+    long expiresAt
+) {}
+
+public record VillageSnapshot(
+    VillageId villageId,
+    VillagePhase phase,
+    Archetype archetype,
+    SettlementPosition position,
+    int population,
+    double food,
+    double treasury,
+    double threat,
+    long simulationTick
+) {}
+
+public record Reservation(
+    UUID reservationId,
+    VillageId villageId,
+    String worldId,
+    int minX,
+    int minY,
+    int minZ,
+    int maxX,
+    int maxY,
+    int maxZ,
+    String reservationType,
+    long expiresAt
+) {}
+
+public record SimulationDelta(
+    VillageId villageId,
+    double elapsedHours,
+    double foodDelta,
+    double treasuryDelta,
+    int populationDelta,
+    Map<ResourceType, Double> resourceDeltas
+) {}
+
+Ensure defensive copies and validation for mutable maps and sets.
+
+Do not allow invalid values such as negative population, NaN treasury, or unbounded resource values.
+
+5. INTEGRATION ADAPTERS
+AetherhavenBridge
+This is the sole integration boundary for Aetherhaven's town-management functionality.
+
+public interface AetherhavenBridge {
+
+    IntegrationStatus status();
+
+    boolean isAetherhavenAvailable();
+
+    boolean isPlayerTownAt(
+        String worldId,
+        SettlementPosition position
+    );
+
+    boolean isPlayerOwnedArea(
+        String worldId,
+        int minX,
+        int minZ,
+        int maxX,
+        int maxZ
+    );
+
+    Optional<Object> findTownAt(
+        String worldId,
+        SettlementPosition position
+    );
+
+    boolean validateTownFoundingArea(
+        String worldId,
+        SettlementPosition position
+    );
+
+    boolean createArtificialTown(
+        VillageSaveState village
+    );
+
+    boolean createArtificialCharter(
+        VillageId villageId,
+        SettlementPosition position
+    );
+
+    boolean createArtificialPlanningDesk(
+        VillageId villageId,
+        SettlementPosition position
+    );
+
+    boolean claimPlot(
+        VillageId villageId,
+        VillagePlot plot
+    );
+
+    boolean placeBuilding(
+        VillageId villageId,
+        VillageBuilding building
+    );
+
+    boolean upgradeBuilding(
+        VillageId villageId,
+        UUID buildingId,
+        int newLevel
+    );
+
+    boolean registerArtificialMayor(
+        VillageId villageId,
+        UUID mayorId
+    );
+
+    boolean registerArtificialVillager(
+        VillageId villageId,
+        UUID villagerId,
+        String profession
+    );
+
+    boolean assignVillagerJob(
+        VillageId villageId,
+        UUID villagerId,
+        String profession
+    );
+
+    boolean setVillagerSchedule(
+        VillageId villageId,
+        UUID villagerId,
+        Map<String, String> schedule
+    );
+
+    boolean removeArtificialEntity(
+        VillageId villageId,
+        UUID entityId
+    );
+
+    boolean reconcileVillage(
+        VillageSaveState village
+    );
+
+    Optional<VillageSnapshot> readTownSnapshot(
+        VillageId villageId
+    );
+}
+
+Every method above that depends on actual Aetherhaven internals must be implemented only after inspecting its JAR.
+
+// VERIFY AGAINST JAR
+// ASSUMED API - DO NOT USE DIRECTLY OUTSIDE ADAPTER
+
+If Aetherhaven has no supported way to create an AI-owned town, implement a compatibility adapter that reproduces the required logical founding behavior without pretending it has created an actual native Aetherhaven town.
+
+Document which functions are:
+
+Native Aetherhaven integration.
+
+Addon-managed simulation.
+
+Unsupported until a signature is verified.
+
+WorldGenAdapter
+public interface WorldGenAdapter {
+
+    String getWorldId();
+
+    boolean isWorldLoaded();
+
+    long getWorldSeed();
+
+    boolean isChunkLoaded(int chunkX, int chunkZ);
+
+    boolean isBiomeAllowed(int x, int z);
+
+    String getBiomeId(int x, int z);
+
+    OptionalInt getSurfaceHeight(int x, int z);
+
+    boolean isFlatArea(
+        int centerX,
+        int centerZ,
+        int radius,
+        double maxHeightVariation
+    );
+
+    boolean isWaterAt(int x, int y, int z);
+
+    boolean isSolidGround(int x, int y, int z);
+
+    boolean isSafeSpawnArea(int x, int y, int z);
+
+    boolean canGenerateSettlement(
+        SettlementPosition position,
+        int radius
+    );
+
+    boolean isPlayerNearby(
+        SettlementPosition position,
+        int radius
+    );
+
+    List<SettlementPosition> findPlayers();
+
+    boolean isProtectedTerrain(
+        String worldId,
+        int minX,
+        int minZ,
+        int maxX,
+        int maxZ
+    );
+}
+
+All actual Hytale world-generation and terrain APIs must be verified.
+
+ChunkSimAdapter
+public interface ChunkSimAdapter {
+
+    boolean isChunkLoaded(
+        String worldId,
+        int chunkX,
+        int chunkZ
+    );
+
+    SimMode determineSimulationMode(
+        VillageSaveState village
+    );
+
+    void spawnVillageEntities(
+        VillageSaveState village
+    );
+
+    void despawnVillageEntities(
+        VillageSaveState village
+    );
+
+    boolean isEntityPresent(UUID entityId);
+
+    boolean isVillageEntity(UUID entityId);
+
+    void hydrateVillageBuildings(
+        VillageSaveState village
+    );
+
+    void reconcileVillageEntities(
+        VillageSaveState village
+    );
+
+    void updateVillagePhysicalState(
+        VillageSaveState village
+    );
+}
+
+All ECS entity spawning, chunk events, world entity APIs, and chunk hydration methods must be isolated here.
+
+PersistenceStore
+public interface PersistenceStore {
+
+    Optional<VillageSaveState> loadVillage(
+        VillageId villageId
+    );
+
+    List<VillageSaveState> loadAllVillages();
+
+    void saveVillage(
+        VillageSaveState village
+    );
+
+    void saveAllVillages(
+        Collection<VillageSaveState> villages
+    );
+
+    void deleteVillage(
+        VillageId villageId
+    );
+
+    boolean exists(
+        VillageId villageId
+    );
+
+    void flush();
+
+    void backup();
+}
+
+Implement this interface using addon-owned Java file storage unless the verified Hytale API offers a preferable supported mechanism.
+
+6. VILLAGE SAVE STATE
+Implement a versioned state model.
+
+public final class VillageSaveState {
+
+    public static final int CURRENT_SCHEMA_VERSION = 1;
+
+    private VillageId id;
+
+    private String worldId;
+
+    private SettlementPosition center;
+
+    private Archetype archetype;
+
+    private VillagePhase phase;
+
+    private UUID artificialMayorId;
+
+    private long worldSeed;
+
+    private long foundingTick;
+
+    private long lastSimulatedTick;
+
+    private VillageResources resources;
+
+    private VillagePopulation population;
+
+    private VillageEconomy economy;
+
+    private VillageThreat threat;
+
+    private VillageRelations relations;
+
+    private List<VillagePlot> plots;
+
+    private List<VillageBuilding> buildings;
+
+    private Set<UUID> artificialEntityIds;
+
+    private Set<UUID> nativeAetherhavenEntityIds;
+
+    private Map<String, Double> productionRates;
+
+    private Map<String, Double> consumptionRates;
+
+    private Map<String, String> strategyMemory;
+
+    private List<VillageAction> pendingActions;
+
+    private SimMode simMode;
+
+    private int schemaVersion;
+
+    private long revision;
+
+    private boolean dirty;
+
+    // Implement constructors, validation, defensive copying,
+    // mutation helpers, serialization compatibility,
+    // revision tracking, and lifecycle methods.
+}
+
+Required persistence behavior:
+
+Every save has a schema version.
+
+Every save has a monotonically increasing revision.
+
+Invalid or corrupted saves must not overwrite a valid backup.
+
+A save must be atomic.
+
+The previous save must survive an interrupted write.
+
+Every village must be independently recoverable.
+
+A village load failure must not prevent other villages from loading.
+
+Unsupported future schema versions must not be overwritten automatically.
+
+Missing fields in an older schema must receive safe defaults.
+
+Entity IDs must persist so physical entities can be reconciled.
+
+Simulation timestamps must persist so offline catch-up works.
+
+Saves must not depend on the current chunk being loaded.
+
+Use temporary-file writes followed by atomic replacement where supported.
+
+Implement:
+
+public final class AtomicFileWriter {
+
+    public void writeAtomically(
+        Path target,
+        byte[] contents
+    ) throws IOException {
+
+        Path temp = target.resolveSibling(
+            target.getFileName() + ".tmp"
+        );
+
+        Path backup = target.resolveSibling(
+            target.getFileName() + ".bak"
+        );
+
+        Files.createDirectories(target.getParent());
+
+        writeAndFlush(temp, contents);
+
+        verifyWrittenFile(temp, contents);
+
+        if (Files.exists(target)) {
+            copySafely(target, backup);
+        }
+
+        try {
+            Files.move(
+                temp,
+                target,
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE
+            );
+        } catch (AtomicMoveNotSupportedException exception) {
+            Files.move(
+                temp,
+                target,
+                StandardCopyOption.REPLACE_EXISTING
+            );
+        }
+
+        verifyFinalFile(target, contents);
+    }
+
+    private void writeAndFlush(
+        Path file,
+        byte[] contents
+    ) throws IOException {
+
+        try (FileChannel channel = FileChannel.open(
+            file,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE,
+            StandardOpenOption.TRUNCATE_EXISTING
+        )) {
+            ByteBuffer buffer = ByteBuffer.wrap(contents);
+
+            while (buffer.hasRemaining()) {
+                channel.write(buffer);
+            }
+
+            channel.force(true);
+        }
+    }
+
+    private void verifyWrittenFile(
+        Path file,
+        byte[] expected
+    ) throws IOException {
+
+        byte[] actual = Files.readAllBytes(file);
+
+        if (!Arrays.equals(actual, expected)) {
+            throw new IOException(
+                "Temporary save verification failed"
+            );
+        }
+    }
+
+    private void copySafely(
+        Path source,
+        Path backup
+    ) throws IOException {
+
+        Path backupTemp = backup.resolveSibling(
+            backup.getFileName() + ".tmp"
+        );
+
+        Files.copy(
+            source,
+            backupTemp,
+            StandardCopyOption.REPLACE_EXISTING
+        );
+
+        Files.move(
+            backupTemp,
+            backup,
+            StandardCopyOption.REPLACE_EXISTING
+        );
+    }
+
+    private void verifyFinalFile(
+        Path target,
+        byte[] expected
+    ) throws IOException {
+
+        if (!Arrays.equals(
+            Files.readAllBytes(target),
+            expected
+        )) {
+            throw new IOException(
+                "Final save verification failed"
+            );
+        }
+    }
+}
+
+Improve this pseudocode as necessary for filesystem durability and portability.
+
+7. WORLD SETTLEMENT SPAWNER
+Implement WorldSettlementSpawner.
+
+It must:
+
+Run on world initialization.
+
+Run periodically if configured.
+
+Never scan the entire world synchronously.
+
+Use deterministic seeded scanning.
+
+Avoid player towns.
+
+Avoid other AI villages.
+
+Avoid spawn points.
+
+Avoid unsuitable biomes.
+
+Avoid steep terrain.
+
+Avoid water.
+
+Avoid protected regions.
+
+Respect minimum settlement distances.
+
+Respect per-world settlement limits.
+
+Respect player proximity limits.
+
+Create the founding state before attempting physical generation.
+
+Reserve the founding area atomically.
+
+Roll back safely if town creation fails.
+
+Retry failed placement candidates without corrupting state.
+
+Avoid creating a duplicate settlement after a crash.
+
+Use deterministic candidate generation.
+
+public final class WorldSettlementSpawner {
+
+    private final WorldGenAdapter worldGen;
+
+    private final AetherhavenBridge aetherhaven;
+
+    private final ConflictGuard conflictGuard;
+
+    private final PersistenceStore persistence;
+
+    private final PluginConfig config;
+
+    private final RandomGenerator random;
+
+    public void initializeWorld(String worldId) {
+
+        if (!worldGen.isWorldLoaded()) {
+            return;
+        }
+
+        long seed = worldGen.getWorldSeed();
+
+        int targetCount =
+            config.targetVillageCountForWorld(worldId);
+
+        List<SettlementPosition> existing =
+            loadExistingSettlementPositions(worldId);
+
+        int currentCount = existing.size();
+
+        if (currentCount >= targetCount) {
+            return;
+        }
+
+        int required = targetCount - currentCount;
+
+        List<SettlementPosition> candidates =
+            generateCandidates(
+                worldId,
+                seed,
+                config.maxScanRadius,
+                config.scanResolution,
+                required
+            );
+
+        for (SettlementPosition candidate : candidates) {
+
+            if (currentCount >= targetCount) {
+                break;
+            }
+
+            if (!validateCandidate(candidate, existing)) {
+                continue;
+            }
+
+            Optional<VillageSaveState> founded =
+                attemptFounding(candidate, seed);
+
+            if (founded.isPresent()) {
+                existing.add(candidate);
+                currentCount++;
+            }
+        }
+    }
+
+    private List<SettlementPosition> generateCandidates(
+        String worldId,
+        long worldSeed,
+        int scanRadius,
+        int resolution,
+        int count
+    ) {
+
+        List<SettlementPosition> result =
+            new ArrayList<>();
+
+        long combinedSeed = mixSeed(
+            worldSeed,
+            hashWorldId(worldId),
+            config.spawnerSalt
+        );
+
+        Random random = new Random(combinedSeed);
+
+        int maxAttempts = count * config.maxCandidateAttempts;
+
+        for (int attempt = 0;
+             attempt < maxAttempts;
+             attempt++) {
+
+            double angle =
+                random.nextDouble() * Math.PI * 2.0;
+
+            double radius =
+                random.nextDouble() * scanRadius;
+
+            int x = roundToGrid(
+                (int) (Math.cos(angle) * radius),
+                resolution
+            );
+
+            int z = roundToGrid(
+                (int) (Math.sin(angle) * radius),
+                resolution
+            );
+
+            OptionalInt surfaceY =
+                worldGen.getSurfaceHeight(x, z);
+
+            if (surfaceY.isEmpty()) {
+                continue;
+            }
+
+            result.add(
+                new SettlementPosition(
+                    worldId,
+                    x,
+                    surfaceY.getAsInt(),
+                    z
+                )
+            );
+        }
+
+        return result;
+    }
+
+    private boolean validateCandidate(
+        SettlementPosition candidate,
+        List<SettlementPosition> existing
+    ) {
+
+        if (!worldGen.isBiomeAllowed(
+            candidate.x(),
+            candidate.z()
+        )) {
+            return false;
+        }
+
+        if (!worldGen.isFlatArea(
+            candidate.x(),
+            candidate.z(),
+            config.terrainCheckRadius,
+            config.maxTerrainHeightVariation
+        )) {
+            return false;
+        }
+
+        if (!worldGen.isSafeSpawnArea(candidate.x(),
+                                      candidate.y(),
+                                      candidate.z())) {
+            return false;
+        }
+
+        if (!worldGen.canGenerateSettlement(
+            candidate,
+            config.settlementRadius
+        )) {
+            return false;
+        }
+
+        if (worldGen.isPlayerNearby(
+            candidate,
+            config.minDistanceFromPlayers
+        )) {
+            return false;
+        }
+
+        if (aetherhaven.isPlayerOwnedArea(
+            candidate.worldId(),
+            candidate.x() - config.settlementRadius,
+            candidate.z() - config.settlementRadius,
+            candidate.x() + config.settlementRadius,
+            candidate.z() + config.settlementRadius
+        )) {
+            return false;
+        }
+
+        for (SettlementPosition other : existing) {
+
+            if (!other.worldId().equals(
+                candidate.worldId()
+            )) {
+                continue;
+            }
+
+            double distance = horizontalDistance(
+                candidate,
+                other
+            );
+
+            if (distance <
+                config.minDistanceBetweenVillages) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private Optional<VillageSaveState> attemptFounding(
+        SettlementPosition position,
+        long seed
+    ) {
+
+        VillageId villageId =
+            deterministicVillageId(position, seed);
+
+        if (persistence.exists(villageId)) {
+            return Optional.empty();
+        }
+
+        Optional<Reservation> reservation =
+            conflictGuard.reserveFoundingArea(
+                villageId,
+                position,
+                config.settlementRadius
+            );
+
+        if (reservation.isEmpty()) {
+            return Optional.empty();
+        }
+
+        VillageSaveState village =
+            createInitialVillageState(
+                villageId,
+                position,
+                seed
+            );
+
+        village.setPhase(VillagePhase.FOUNDING);
+
+        try {
+
+            persistence.saveVillage(village);
+
+            if (!aetherhaven.createArtificialCharter(
+                villageId,
+                position
+            )) {
+                return rollbackFounding(
+                    villageId,
+                    reservation.get()
+                );
+            }
+
+            if (!aetherhaven.createArtificialPlanningDesk(
+                villageId,
+                position
+            )) {
+                return rollbackFounding(
+                    villageId,
+                    reservation.get()
+                );
+            }
+
+            if (!aetherhaven.createArtificialTown(village)) {
+                return rollbackFounding(
+                    villageId,
+                    reservation.get()
+                );
+            }
+
+            village.setPhase(VillagePhase.SETTLING);
+
+            persistence.saveVillage(village);
+
+            conflictGuard.commitReservation(
+                reservation.get()
+            );
+
+            return Optional.of(village);
+
+        } catch (Exception exception) {
+
+            logFoundingFailure(
+                villageId,
+                position,
+                exception
+            );
+
+            return rollbackFounding(
+                villageId,
+                reservation.get()
+            );
+        }
+    }
+}
+
+Important implementation rules:
+
+The pseudocode must become real Java.
+
+Candidate positions must be deterministic for a given seed and config.
+
+Candidate scanning must not block the main server thread.
+
+Reservations must be released or safely recovered on failure.
+
+Founding must be idempotent.
+
+A partially created charter or desk must be recoverable.
+
+The spawner must not create physical structures until the integration layer has validated ownership.
+
+If the native Aetherhaven charter system cannot support an AI mayor, implement a bridge-managed logical charter and document the limitation.
+
+Do not falsely claim the settlement is a native Aetherhaven town when only addon state exists.
+
+8. ARTIFICIAL PLAYER CONTROLLER
+Implement ArtificialPlayerController.
+
+The mayor must act like a persistent autonomous agent.
+
+It must not be a random action generator.
+
+Use a utility-scoring engine and a deterministic decision loop.
+
+public final class ArtificialPlayerController {
+
+    private final UtilityScoringEngine scoring;
+
+    private final VillageActionExecutor executor;
+
+    private final ThreatEvaluator threatEvaluator;
+
+    private final RelationshipAI relationshipAI;
+
+    public void tick(VillageSaveState village,
+                     DecisionContext context) {
+
+        updateVillageNeeds(village, context);
+
+        updateThreat(village, context);
+
+        updateRelations(village, context);
+
+        updatePhase(village, context);
+
+        if (village.hasPendingAction()) {
+
+            if (!executor.isActionComplete(village)) {
+                return;
+            }
+
+            village.clearCompletedAction();
+        }
+
+        List<VillageDecision> decisions =
+            scoreAllActions(village, context);
+
+        decisions.sort(
+            Comparator.comparingDouble(
+                VillageDecision::utility
+            ).reversed()
+        );
+
+        if (decisions.isEmpty()) {
+            return;
+        }
+
+        VillageDecision chosen = decisions.get(0);
+
+        if (chosen.utility() <
+            context.minimumActionUtility()) {
+            return;
+        }
+
+        VillageAction action =
+            createAction(village, chosen, context);
+
+        executor.execute(action, village, context);
+    }
+
+    private List<VillageDecision> scoreAllActions(
+        VillageSaveState village,
+        DecisionContext context
+    ) {
+
+        List<VillageDecision> decisions =
+            new ArrayList<>();
+
+        decisions.add(
+            scoreClaimPlot(village, context)
+        );
+
+        decisions.add(
+            scoreBuild(village, context)
+        );
+
+        decisions.add(
+            scoreRecruit(village, context)
+        );
+
+        decisions.add(
+            scoreAssignJobs(village, context)
+        );
+
+        decisions.add(
+            scoreUpgradeDefense(village, context)
+        );
+
+        decisions.add(
+            scoreTrade(village, context)
+        );
+
+        decisions.add(
+            scoreAlliance(village, context)
+        );
+
+        decisions.add(
+            scoreRaid(village, context)
+        );
+
+        decisions.add(
+            scoreFoodProduction(village, context)
+        );
+
+        decisions.add(
+            scoreRepair(village, context)
+        );
+
+        decisions.add(
+            scoreExpansion(village, context)
+        );
+
+        return decisions.stream()
+            .filter(Objects::nonNull)
+            .filter(d -> Double.isFinite(d.utility()))
+            .toList();
+    }
+}
+
+Implement the scoring formulas.
+
+For every candidate action:
+
+Utility(action) = NeedScore + ArchetypeBias + StrategicValue + ThreatResponse + OpportunityValue - ResourceCost - RiskPenalty - CooldownPenalty
+
+Use explicit numeric scoring.
+
+Example:
+
+double scoreBuild(VillageSaveState village,
+                  DecisionContext context) {
+
+    if (village.getPopulation().total() <= 0) {
+        return Double.NEGATIVE_INFINITY;
+    }
+
+    double housingNeed =
+        Math.max(
+            0,
+            village.getPopulation().total()
+                - village.getHousingCapacity()
+        );
+
+    double foodPressure =
+        1.0 - clamp(
+            village.getResources().food()
+                / context.safeFoodTarget(),
+            0.0,
+            1.0
+        );
+
+    double treasuryRatio =
+        village.getEconomy().treasury()
+            / context.buildingCost();
+
+    if (treasuryRatio < 1.0) {
+        return Double.NEGATIVE_INFINITY;
+    }
+
+    double archetypeBias =
+        StrategyArchetypes.buildBias(
+            village.getArchetype()
+        );
+
+    double score =
+        20.0 * housingNeed
+        + 12.0 * foodPressure
+        + archetypeBias
+        + context.longTermGrowthValue()
+        - context.buildingCostRisk();
+
+    return score;
+}
+
+Implement all the following action scores.
+
+Claim plot
+Prioritize:
+
+Expansionist archetype.
+
+Growth pressure.
+
+Lack of available plots.
+
+Nearby safe terrain.
+
+Sufficient resources.
+
+Avoidance of player-owned territory.
+
+Avoidance of excessive territory sprawl.
+
+Place building
+Prioritize:
+
+Housing deficit.
+
+Food-production deficit.
+
+Population growth.
+
+Infrastructure requirements.
+
+Existing production chains.
+
+Treasury health.
+
+Archetype.
+
+Recruit villagers
+Prioritize:
+
+Population below desired capacity.
+
+Adequate housing.
+
+Adequate food.
+
+Available treasury.
+
+Job vacancies.
+
+Avoid recruitment during starvation or siege unless a special military recruitment rule applies.
+
+Assign jobs
+Prioritize:
+
+Food security.
+
+Construction.
+
+Defense.
+
+Resource production.
+
+Economic specialization.
+
+Upgrade defenses
+Prioritize:
+
+Threat level.
+
+Nearby hostile factions.
+
+Archetype.
+
+Treasury.
+
+Vulnerable territory.
+
+Existing defense capability.
+
+Trade
+Prioritize:
+
+Resource deficits.
+
+Surplus resources.
+
+Treasury stability.
+
+Trade-route safety.
+
+Relationships.
+
+Market opportunities.
+
+Alliance
+Prioritize:
+
+Diplomatic archetype.
+
+Threat level.
+
+Neighbor relationships.
+
+Shared defensive needs.
+
+Trade opportunities.
+
+Raid
+Prioritize:
+
+Bandit or militaristic archetype.
+
+High hostility.
+
+Sufficient weapons.
+
+Sufficient food.
+
+Adequate military population.
+
+Favorable power ratio.
+
+Strategic gain.
+
+Never launch a raid if it would predictably cause starvation or village collapse.
+
+Food production
+Prioritize:
+
+Population consumption.
+
+Food reserves.
+
+Seasonal effects if supported.
+
+Farming capacity.
+
+Trade alternatives.
+
+Repair
+Prioritize:
+
+Structure condition.
+
+Defensive importance.
+
+Economic value.
+
+Available materials.
+
+Expansion
+Prioritize:
+
+Population growth.
+
+Resource surplus.
+
+Treasury.
+
+Infrastructure.
+
+Existing territory saturation.
+
+Use cooldowns to prevent action oscillation.
+
+Persist strategy memory.
+
+Persist the chosen action before execution when appropriate.
+
+Use stable tie-breaking based on village ID and simulation tick.
+
+Avoid unbounded loops.
+
+9. ARCHETYPE STRATEGIES
+Implement a separate strategy system.
+
+public final class StrategyArchetypes {
+
+    public static double buildBias(Archetype archetype) {
+        return switch (archetype) {
+
+            case AGRICULTURAL -> 18.0;
+
+            case INDUSTRIAL -> 15.0;
+
+            case EXPANSIONIST -> 12.0;
+
+            case PEACEFUL_TRADER -> 10.0;
+
+            case DIPLOMATIC -> 8.0;
+
+            case SURVIVALIST -> 6.0;
+
+            case MILITARISTIC -> 3.0;
+
+            case BANDIT -> -5.0;
+
+            case RANDOM -> 0.0;
+        };
+    }
+
+    public static double defenseBias(Archetype archetype) {
+        return switch (archetype) {
+
+            case MILITARISTIC -> 25.0;
+
+            case SURVIVALIST -> 18.0;
+
+            case BANDIT -> 12.0;
+
+            case EXPANSIONIST -> 10.0;
+
+            case DIPLOMATIC -> 5.0;
+
+            case AGRICULTURAL -> 0.0;
+
+            case INDUSTRIAL -> 3.0;
+
+            case PEACEFUL_TRADER -> -5.0;
+
+            case RANDOM -> 0.0;
+        };
+    }
+
+    public static double tradeBias(Archetype archetype) {
+        return switch (archetype) {
+
+            case PEACEFUL_TRADER -> 25.0;
+
+            case DIPLOMATIC -> 20.0;
+
+            case INDUSTRIAL -> 15.0;
+
+            case AGRICULTURAL -> 10.0;
+
+            case SURVIVALIST -> 5.0;
+
+            case EXPANSIONIST -> 8.0;
+
+            case MILITARISTIC -> 0.0;
+
+            case BANDIT -> -10.0;
+
+            case RANDOM -> 0.0;
+        };
+    }
+
+    public static double raidBias(Archetype archetype) {
+        return switch (archetype) {
+
+            case BANDIT -> 30.0;
+
+            case MILITARISTIC -> 20.0;
+
+            case EXPANSIONIST -> 12.0;
+
+            case SURVIVALIST -> 0.0;
+
+            case INDUSTRIAL -> -5.0;
+
+            case AGRICULTURAL -> -15.0;
+
+            case DIPLOMATIC -> -20.0;
+
+            case PEACEFUL_TRADER -> -30.0;
+
+            case RANDOM -> 0.0;
+        };
+    }
+}
+
+Implement archetype-specific behavior beyond these biases.
+
+Random archetypes must be deterministic when seeded.
+
+10. VILLAGE SIMULATION SCHEDULER
+Implement VillageSimScheduler.
+
+This system must have two principal modes:
+
+ACTIVE
+When a village's chunks are loaded:
+
+Update physical structures.
+
+Update plot occupancy.
+
+Hydrate missing buildings.
+
+Reconcile villagers.
+
+Update NPC schedules.
+
+Update AI actions.
+
+Execute limited physical world actions.
+
+Process nearby threats.
+
+Respect a configurable per-tick action budget.
+
+Respect server thread restrictions.
+
+Avoid duplicate NPCs.
+
+Avoid excessive ECS spawning.
+
+Spread work across ticks.
+
+LOD / BACKGROUND
+When a village's chunks are unloaded:
+
+No physical NPC movement.
+
+No physical building placement.
+
+No forced chunk loading.
+
+No physical entity spawning.
+
+Use coarse mathematical simulation.
+
+Calculate resource production.
+
+Calculate resource consumption.
+
+Calculate population changes.
+
+Calculate food reserves.
+
+Calculate treasury changes.
+
+Calculate economy.
+
+Calculate threat effects.
+
+Calculate building deterioration.
+
+Calculate growth.
+
+Calculate relationships.
+
+Store all results.
+
+Catch up only to a safe maximum elapsed time.
+
+Prevent unbounded offline growth.
+
+Reconcile and hydrate when chunks become loaded.
+
+Implement the scheduler.
+
+public final class VillageSimScheduler {
+
+    private final ActiveVillageSimulator activeSimulator;
+
+    private final BackgroundVillageSimulator backgroundSimulator;
+
+    private final ChunkSimAdapter chunkAdapter;
+
+    private final PersistenceStore persistence;
+
+    private final VillageTickBudget budget;
+
+    public void tick(long serverTick) {
+
+        List<VillageSaveState> villages =
+            persistence.loadAllVillages();
+
+        budget.reset();
+
+        for (VillageSaveState village : villages) {
+
+            SimMode mode =
+                chunkAdapter.determineSimulationMode(
+                    village
+                );
+
+            switch (mode) {
+
+                case ACTIVE -> {
+
+                    if (!budget.hasVillageSlot()) {
+                        continue;
+                    }
+
+                    activeSimulator.simulate(
+                        village,
+                        serverTick,
+                        budget
+                    );
+                }
+
+                case LOD, BACKGROUND -> {
+
+                    backgroundSimulator.simulate(
+                        village,
+                        serverTick
+                    );
+                }
+
+                case HYDRATING -> {
+
+                    village.setSimMode(
+                        SimMode.HYDRATING
+                    );
+
+                    chunkAdapter.reconcileVillageEntities(
+                        village
+                    );
+                }
+
+                case SUSPENDED -> {
+                    continue;
+                }
+            }
+
+            persistence.saveVillage(village);
+        }
+    }
+}
+
+Improve the design so that:
+
+Villages are not all fully loaded from disk every tick.
+
+Dirty villages are saved in batches.
+
+Simulation is budgeted.
+
+Expensive operations are queued.
+
+Physical world operations happen on the correct server execution context.
+
+Background calculations can be isolated from world access.
+
+Active and background state do not conflict.
+
+Catch-up is bounded.
+
+Hydration is idempotent.
+
+Active simulator pseudocode
+public void simulateActive(
+    VillageSaveState village,
+    long serverTick,
+    VillageTickBudget budget
+) {
+
+    if (!budget.hasActionCapacity()) {
+        return;
+    }
+
+    reconcileBuildings(village);
+
+    reconcilePopulation(village);
+
+    updatePhysicalPlots(village);
+
+    updateThreats(village);
+
+    ArtificialPlayerController controller =
+        controllerFor(village);
+
+    controller.tick(
+        village,
+        buildDecisionContext(village)
+    );
+
+    while (village.hasPendingAction()
+           && budget.hasActionCapacity()) {
+
+        VillageAction action =
+            village.peekPendingAction();
+
+        if (!validateAction(action, village)) {
+
+            village.rejectPendingAction();
+
+            continue;
+        }
+
+        if (!executePhysicalAction(action, village)) {
+
+            village.markActionFailed(action);
+
+            break;
+        }
+
+        village.completePendingAction();
+
+        budget.consumeAction();
+    }
+
+    updateVillagerSchedules(village);
+
+    updateActiveResourceProduction(village);
+
+    village.setLastSimulatedTick(serverTick);
+}
+
+Background simulator pseudocode
+public void simulateBackground(
+    VillageSaveState village,
+    long currentTick
+) {
+
+    long previousTick =
+        village.getLastSimulatedTick();
+
+    long rawElapsed =
+        Math.max(0, currentTick - previousTick);
+
+    long elapsed =
+        Math.min(
+            rawElapsed,
+            config.maxOfflineCatchupTicks
+        );
+
+    double elapsedHours =
+        elapsed * config.secondsPerTick / 3600.0;
+
+    VillageResources resources =
+        village.getResources();
+
+    VillagePopulation population =
+        village.getPopulation();
+
+    VillageEconomy economy =
+        village.getEconomy();
+
+    double foodProduced =
+        calculateFoodProduction(
+            village,
+            elapsedHours
+        );
+
+    double foodConsumed =
+        calculateFoodConsumption(
+            village,
+            elapsedHours
+        );
+
+    double foodDelta =
+        foodProduced - foodConsumed;
+
+    double starvation =
+        calculateStarvation(
+            village,
+            foodDelta
+        );
+
+    int populationDelta =
+        calculatePopulationGrowth(
+            village,
+            elapsedHours,
+            foodDelta,
+            starvation
+        );
+
+    double income =
+        calculateIncome(
+            village,
+            elapsedHours
+        );
+
+    double upkeep =
+        calculateUpkeep(
+            village,
+            elapsedHours
+        );
+
+    double threatLoss =
+        calculateThreatLoss(
+            village,
+            elapsedHours
+        );
+
+    applyResourceDeltas(
+        village,
+        foodDelta,
+        income - upkeep,
+        threatLoss
+    );
+
+    applyPopulationDelta(
+        village,
+        populationDelta
+    );
+
+    updateOfflineBuildingCondition(
+        village,
+        elapsedHours
+    );
+
+    updateOfflineRelations(
+        village,
+        elapsedHours
+    );
+
+    updateOfflineThreat(
+        village,
+        elapsedHours
+    );
+
+    village.setLastSimulatedTick(currentTick);
+
+    village.setSimMode(SimMode.LOD);
+
+    village.markDirty();
+}
+
+Implement actual formulas for all calculation methods.
+
+Use:
+
+Bounded exponential or logistic population growth.
+
+Food-based starvation constraints.
+
+Production rates tied to buildings and workers.
+
+Maintenance costs.
+
+Treasury limits.
+
+Resource caps.
+
+Threat-based losses.
+
+Recovery.
+
+Offline raid probability where configured.
+
+Deterministic random rolls.
+
+Never simulate an unlimited number of elapsed ticks.
+
+Never create hundreds of thousands of villagers after a long absence.
+
+Never generate offline buildings that overlap protected player terrain.
+
+11. CHUNK HYDRATION
+When a village chunk loads:
+
+Locate the village by world and region.
+
+Validate persistent state.
+
+Reconcile the current physical world against the saved village state.
+
+Verify ownership.
+
+Check existing artificial entities.
+
+Spawn only missing entities.
+
+Restore building representations.
+
+Restore villagers and mayor.
+
+Restore schedules.
+
+Restore village interaction state.
+
+Apply offline simulation deltas.
+
+Resume ACTIVE mode.
+
+Pseudocode:
+
+public void hydrateVillage(
+    VillageSaveState village
+) {
+
+    if (village == null) {
+        return;
+    }
+
+    if (!ownershipValidator.isSafe(village)) {
+        suspendVillage(village);
+        return;
+    }
+
+    village.setSimMode(SimMode.HYDRATING);
+
+    applyPendingOfflineDeltas(village);
+
+    reconcileBuildings(village);
+
+    for (UUID entityId :
+         village.getArtificialEntityIds()) {
+
+        if (chunkAdapter.isEntityPresent(entityId)) {
+            continue;
+        }
+
+        if (duplicateEntityGuard.isDuplicate(entityId)) {
+            continue;
+        }
+
+        spawnEntityFromSavedState(
+            village,
+            entityId
+        );
+    }
+
+    reconcileVillagerSchedules(village);
+
+    village.setSimMode(SimMode.ACTIVE);
+
+    persistence.saveVillage(village);
+}
+
+The actual entity spawning implementation must use verified adapter APIs.
+
+12. CONFLICT GUARD
+Implement ConflictGuard.
+
+It must prevent:
+
+AI village placement over player towns.
+
+AI building placement over player buildings.
+
+AI territory overlap with player claims.
+
+AI settlement overlap with another AI village.
+
+Duplicate charters.
+
+Duplicate planning desks.
+
+Duplicate mayors.
+
+Duplicate NPCs.
+
+Duplicate plot claims.
+
+Duplicate building placement.
+
+Races between simultaneous settlement creation.
+
+Races between chunk hydration and active simulation.
+
+Use atomic spatial reservations.
+
+Implement a reservation index keyed by world ID and spatial cells.
+
+public final class ConflictGuard {
+
+    private final ReservationManager reservations;
+
+    private final AetherhavenBridge bridge;
+
+    private final WorldGenAdapter worldGen;
+
+    public Optional<Reservation> reserveFoundingArea(
+        VillageId villageId,
+        SettlementPosition center,
+        int radius
+    ) {
+
+        int minX = center.x() - radius;
+
+        int maxX = center.x() + radius;
+
+        int minZ = center.z() - radius;
+
+        int maxZ = center.z() + radius;
+
+        if (bridge.isPlayerOwnedArea(
+            center.worldId(),
+            minX,
+            minZ,
+            maxX,
+            maxZ
+        )) {
+            return Optional.empty();
+        }
+
+        if (worldGen.isProtectedTerrain(
+            center.worldId(),
+            minX,
+            minZ,
+            maxX,
+            maxZ
+        )) {
+            return Optional.empty();
+        }
+
+        return reservations.reserveAtomically(
+            villageId,
+            center.worldId(),
+            minX,
+            minZ,
+            maxX,
+            maxZ
+        );
+    }
+
+    public boolean validateBuildingPlacement(
+        VillageSaveState village,
+        VillageBuilding building
+    ) {
+
+        if (!bridge.validateTownFoundingArea(
+            village.getWorldId(),
+            building.position()
+        )) {
+            return false;
+        }
+
+        if (!reservations.isOwnedBy(
+            village.getId(),
+            building.position()
+        )) {
+            return false;
+        }
+
+        if (bridge.isPlayerOwnedArea(
+            village.getWorldId(),
+            building.position().x(),
+            building.position().z(),
+            building.position().x(),
+            building.position().z()
+        )) {
+            return false;
+        }
+
+        return true;
+    }
+}
+
+Implement the reservation manager using synchronized operations or appropriate concurrency primitives.
+
+Requirements:
+
+Reservation acquisition must be atomic.
+
+Two villages cannot reserve overlapping territory.
+
+Reservation expiration must be handled.
+
+Founding reservations must survive or be reconstructed after restart.
+
+Committed territory must remain reserved.
+
+Player-owned territory must always win conflicts.
+
+Reservations must not be released merely because chunks unload.
+
+Hydration must verify reservations before placing physical structures.
+
+If Aetherhaven exposes a reliable ownership or plot-claim system, use it through the bridge.
+
+Do not assume the addon reservation index is equivalent to Aetherhaven ownership.
+
+13. VILLAGER SCHEDULING
+Implement a basic addon-owned schedule model.
+
+Villagers should have:
+
+UUID.
+
+Profession.
+
+Home.
+
+Workplace.
+
+Work schedule.
+
+Current assignment.
+
+Hunger.
+
+Morale.
+
+Health if supported.
+
+Persistent status.
+
+Physical entity reference if active.
+
+The mayor must autonomously:
+
+Recruit.
+
+Assign professions.
+
+Reassign unemployed villagers.
+
+Assign work locations.
+
+Set schedules.
+
+Maintain guards.
+
+Avoid recruiting beyond housing.
+
+Avoid assigning jobs that do not exist.
+
+Avoid assigning a villager to two jobs simultaneously.
+
+Use schedules such as:
+
+{
+  "villagerId": "uuid",
+  "profession": "farmer",
+  "home": {
+    "x": 100,
+    "y": 64,
+    "z": 100
+  },
+  "workplace": {
+    "x": 110,
+    "y": 64,
+    "z": 105
+  },
+  "schedule": {
+    "day": "WORK",
+    "evening": "SOCIALIZE",
+    "night": "SLEEP"
+  }
+}
+
+Do not hallucinate a native Hytale NPC schedule API.
+
+If native behavior is unsupported, implement logical schedule simulation and adapter-managed behavior.
+
+14. RELATIONSHIPS, TRADING, ALLIANCES, AND RAIDS
+Implement persistent relationships between AI villages.
+
+Relationship score:
+
+-100 = hostile
+
+-50 = distrustful
+
+0 = neutral
+
+50 = friendly
+
+100 = allied
+
+The relationship AI must consider:
+
+Archetype.
+
+Shared threats.
+
+Trade history.
+
+Distance.
+
+Resource competition.
+
+Raid history.
+
+Alliance history.
+
+Settlement power.
+
+Random deterministic personality variation.
+
+Implement:
+
+Trade offers.
+
+Resource exchange.
+
+Trade-route state.
+
+Alliance proposals.
+
+Alliance acceptance.
+
+Alliance rejection.
+
+Hostility.
+
+Raid preparation.
+
+Raid execution.
+
+Raid outcome.
+
+Defensive response.
+
+Relationship decay.
+
+Peace negotiations.
+
+Raids must operate on logical settlement state when chunks are unloaded.
+
+When chunks are loaded, optional physical raid simulation may be performed through adapters.
+
+Do not create NPC armies in unloaded chunks.
+
+15. SAMPLE JSON CONFIG
+Create this configuration file.
+
+{
+  "enabled": true,
+  "debugMode": false,
+
+  "worldGeneration": {
+    "enabled": true,
+    "targetVillageCount": 8,
+    "maxVillagesPerWorld": 20,
+    "maxScanRadius": 12000,
+    "scanResolution": 64,
+    "maxCandidateAttempts": 100,
+    "scanIntervalTicks": 12000,
+    "settlementRadius": 96,
+    "terrainCheckRadius": 48,
+    "maxTerrainHeightVariation": 5,
+    "minDistanceFromPlayers": 512,
+    "minDistanceBetweenVillages": 768,
+    "allowedBiomes": [],
+    "blockedBiomes": [],
+    "allowOcean": false,
+    "allowUnderground": false,
+    "allowProtectedRegions": false,
+    "foundingRetries": 5
+  },
+
+  "artificialPlayers": {
+    "enabled": true,
+    "defaultArchetype": "RANDOM",
+    "randomArchetypes": true,
+    "personalityVariation": 0.15,
+    "decisionIntervalTicks": 100,
+    "minimumActionUtility": 5.0,
+    "actionCooldownTicks": 200,
+    "maxConcurrentActionsPerVillage": 1,
+    "maxVillagePopulation": 250,
+    "maxHousing": 300,
+    "maxExpansionRadius": 256
+  },
+
+  "simulation": {
+    "enabled": true,
+    "activeMode": true,
+    "backgroundMode": true,
+    "lodMode": true,
+    "maxActiveVillagesPerTick": 4,
+    "maxPhysicalActionsPerTick": 16,
+    "maxOfflineCatchupTicks": 720000,
+    "secondsPerTick": 0.05,
+    "backgroundUpdateIntervalTicks": 1200,
+    "activeUpdateIntervalTicks": 20,
+    "maxBackgroundVillagers": 250,
+    "maxResourcesPerVillage": 1000000.0,
+    "maxTreasury": 100000000.0
+  },
+
+  "economy": {
+    "enabled": true,
+    "startingTreasury": 1000.0,
+    "startingFood": 500.0,
+    "startingPopulation": 5,
+    "foodConsumptionPerVillagerPerHour": 1.0,
+    "housingCapacityPerBuilding": 8,
+    "growthRate": 0.02,
+    "minimumFoodReserveHours": 72,
+    "resourceProductionMultiplier": 1.0,
+    "resourceConsumptionMultiplier": 1.0
+  },
+
+  "diplomacy": {
+    "enabled": true,
+    "alliancesEnabled": true,
+    "tradingEnabled": true,
+    "raidsEnabled": true,
+    "minimumRaidPowerRatio": 1.5,
+    "maximumRaidDistance": 2048,
+    "allianceCooldownTicks": 24000,
+    "raidCooldownTicks": 48000,
+    "relationshipUpdateIntervalTicks": 1200
+  },
+
+  "persistence": {
+    "enabled": true,
+    "saveIntervalTicks": 1200,
+    "saveOnShutdown": true,
+    "atomicWrites": true,
+    "backupEnabled": true,
+    "maxBackups": 3,
+    "directory": "artificialplayers/villages",
+    "format": "json"
+  },
+
+  "safety": {
+    "protectPlayerTowns": true,
+    "protectPlayerBuildings": true,
+    "protectPlayerClaims": true,
+    "protectPlayerSpawn": true,
+    "preventDuplicateNPCs": true,
+    "preventDuplicateBuildings": true,
+    "preventOverlappingSettlements": true,
+    "allowAIExpansionIntoPlayerTerritory": false,
+    "suspendOnOwnershipConflict": true
+  }
+}
+
+Implement:
+
+Config validation.
+
+Safe defaults.
+
+Invalid value handling.
+
+Runtime reload where supported.
+
+Config migration.
+
+Per-world overrides where useful.
+
+16. PLUGIN LIFECYCLE
+Implement the main plugin lifecycle.
+
+public final class ArtificialPlayersPlugin {
+
+    private PluginConfig config;
+
+    private PersistenceStore persistence;
+
+    private AetherhavenBridge aetherhaven;
+
+    private WorldGenAdapter worldGen;
+
+    private ChunkSimAdapter chunkAdapter;
+
+    private ConflictGuard conflictGuard;
+
+    private WorldSettlementSpawner spawner;
+
+    private VillageSimScheduler scheduler;
+
+    public void onEnable() {
+
+        loadConfig();
+
+        initializeAdapters();
+
+        verifyIntegrations();
+
+        initializePersistence();
+
+        loadExistingVillages();
+
+        initializeSimulation();
+
+        registerEvents();
+
+        schedulePeriodicTasks();
+
+    }
+
+    public void onDisable() {
+
+        stopSimulationTasks();
+
+        flushPendingActions();
+
+        persistence.saveAllVillages(
+            getAllDirtyVillages()
+        );
+
+        persistence.flush();
+
+        releaseTransientReservations();
+
+    }
+}
+
+Adapt lifecycle methods to verified Hytale plugin APIs.
+
+Every assumed plugin entrypoint must be marked.
+
+Implement safe startup behavior if Aetherhaven is missing.
+
+If Aetherhaven is unavailable:
+
+Disable native town founding.
+
+Continue loading saved addon villages.
+
+Preserve their data.
+
+Log integration status.
+
+Do not corrupt the world.
+
+Do not attempt guessed ECS calls.
+
+17. TEST REQUIREMENTS
+Implement actual automated tests.
+
+Minimum tests:
+
+WorldSettlementSpawnerTest
+Same world seed yields deterministic candidate positions.
+
+Invalid biome rejected.
+
+Steep terrain rejected.
+
+Water rejected.
+
+Nearby player rejected.
+
+Nearby player town rejected.
+
+Nearby AI village rejected.
+
+Protected region rejected.
+
+Failed charter creation rolls back.
+
+Duplicate founding does not create a second village.
+
+ConflictGuardTest
+Player-owned area cannot be reserved.
+
+AI villages cannot reserve overlapping areas.
+
+Reservations are atomic.
+
+Expired transient reservations are released.
+
+Committed reservations survive.
+
+Building placement is rejected outside village ownership.
+
+Duplicate mayor IDs are rejected.
+
+Duplicate NPC IDs are rejected.
+
+VillageSimSchedulerTest
+Loaded village runs ACTIVE.
+
+Unloaded village runs LOD.
+
+Unloaded village does not spawn physical NPCs.
+
+Offline catch-up is capped.
+
+Food consumption is deterministic.
+
+Population growth respects caps.
+
+Hydration does not duplicate NPCs.
+
+Chunk load reconciles saved state.
+
+Chunk unload preserves state.
+
+ArtificialPlayerControllerTest
+Food shortage prioritizes food production.
+
+Housing shortage prioritizes building.
+
+Threat increases defense utility.
+
+Trader archetype prioritizes trade.
+
+Bandit archetype increases raid utility.
+
+Starving villages do not recruit recklessly.
+
+Poor villages do not build unaffordable structures.
+
+Cooldowns prevent action oscillation.
+
+PersistenceStoreTest
+Save/load round trip.
+
+Schema migration.
+
+Corrupted save recovery.
+
+Atomic write failure.
+
+Backup recovery.
+
+Duplicate village ID rejection.
+
+Unsupported future schema preservation.
+
+18. BUILD AND IMPLEMENTATION REQUIREMENTS
+You must produce a real Java codebase.
+
+Requirements:
+
+Modular architecture.
+
+No monolithic implementation.
+
+No pseudocode in the final Java source.
+
+No invented external API signatures.
+
+No unresolved imports except explicitly documented external integration blockers.
+
+No fake success responses.
+
+No silent exception swallowing.
+
+No unbounded loops.
+
+No blocking world scans on the main server thread.
+
+No physical world access from background simulation threads.
+
+No repeated loading of all village files every tick.
+
+No unnecessary third-party dependencies.
+
+No Java version assumptions without verification.
+
+No unsupported Hytale plugin metadata assumptions.
+
+No direct Aetherhaven internals outside the adapter.
+
+No direct Hytale ECS internals outside the adapter.
+
+No player-owned territory modification.
+
+No duplicate entity creation.
+
+No unlimited offline simulation.
+
+No unsafe concurrent world mutations.
+
+Use Gradle.
+
+Where actual Hytale dependencies are unavailable, isolate dependency declarations and provide a documented compile strategy.
+
+Do not fabricate a successful build result.
+
+If a build cannot be verified because the required JAR is missing, state the exact missing dependency and still produce the remaining code.
+
+19. IMPLEMENTATION STAGES AND FILE OUTPUT CONTRACT
+This is mandatory.
+
+You must implement the project in numbered stages.
+
+The final target stage number is:
+
+STAGE 12
+
+The first stage is:
+
+STAGE 1
+
+Every stage must produce an actual usable downloadable file artifact, not merely a text explanation.
+
+Prefer a ZIP containing the entire project state accumulated up to that stage.
+
+The user must be able to place the stage output somewhere, preserve it, and use it as the input for the next stage.
+
+Every new stage must build on the previous stage.
+
+Never discard earlier files or rewrite working code unnecessarily.
+
+Each stage must have:
+
+Stage number.
+
+Target stage number.
+
+Stage name.
+
+Implementation scope.
+
+Completed files.
+
+Remaining work.
+
+Build status.
+
+Integration blockers.
+
+A downloadable ZIP file containing the current project.
+
+A short continuation instruction.
+
+The stages are:
+
+STAGE 1 / 12 — Core Models and Adapter Boundaries
+Implement:
+
+Gradle project skeleton.
+
+Package structure.
+
+All required enums.
+
+Core records and DTOs.
+
+VillageSaveState.
+
+Config schema and config loader.
+
+AetherhavenBridge.
+
+WorldGenAdapter.
+
+ChunkSimAdapter.
+
+PersistenceStore.
+
+IntegrationStatus.
+
+Basic addon lifecycle skeleton.
+
+README documenting verified vs assumed APIs.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_01.zip
+
+This stage must be a usable foundation with no fabricated external API implementations.
+
+STAGE 2 / 12 — Persistence System
+Implement:
+
+JsonPersistenceStore.
+
+VillageStateCodec.
+
+AtomicFileWriter.
+
+SaveCoordinator.
+
+Schema versioning.
+
+Backup recovery.
+
+Crash-safe writes.
+
+Round-trip tests.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_02.zip
+
+STAGE 3 / 12 — Conflict Guard
+Implement:
+
+ReservationManager.
+
+ConflictGuard.
+
+OwnershipValidator.
+
+DuplicateEntityGuard.
+
+Spatial reservation index.
+
+Atomic founding reservations.
+
+Overlap tests.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_03.zip
+
+STAGE 4 / 12 — World Scanning and Founding
+Implement:
+
+WorldRegionScanner.
+
+BiomeValidator.
+
+TerrainValidator.
+
+DeterministicRandom.
+
+WorldSettlementSpawner.
+
+SettlementPlacement.
+
+Founding rollback.
+
+Charter and desk creation through the bridge.
+
+World generation tests.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_04.zip
+
+STAGE 5 / 12 — AI Utility Engine
+Implement:
+
+ArtificialPlayerController.
+
+UtilityScoringEngine.
+
+DecisionContext.
+
+VillageStrategy.
+
+StrategyArchetypes.
+
+ThreatEvaluator.
+
+RelationshipAI.
+
+Deterministic decision selection.
+
+Strategy tests.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_05.zip
+
+STAGE 6 / 12 — Village Action System
+Implement:
+
+VillageActionExecutor.
+
+ClaimPlotAction.
+
+BuildStructureAction.
+
+RecruitVillagerAction.
+
+AssignJobAction.
+
+UpgradeDefenseAction.
+
+TradeAction.
+
+AllianceAction.
+
+RaidAction.
+
+Action validation.
+
+Action persistence.
+
+Retry and failure handling.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_06.zip
+
+STAGE 7 / 12 — Economy and Population Simulation
+Implement:
+
+ResourceProductionEngine.
+
+PopulationEngine.
+
+EconomyEngine.
+
+Food production.
+
+Food consumption.
+
+Treasury.
+
+Resource caps.
+
+Population growth.
+
+Housing.
+
+Starvation.
+
+Job assignment.
+
+Economy tests.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_07.zip
+
+STAGE 8 / 12 — Active Simulation
+Implement:
+
+ActiveVillageSimulator.
+
+VillageTickBudget.
+
+Physical world action queue.
+
+Active NPC reconciliation.
+
+Building reconciliation.
+
+Active AI execution.
+
+Server tick integration.
+
+Active simulation tests.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_08.zip
+
+STAGE 9 / 12 — LOD and Background Simulation
+Implement:
+
+BackgroundVillageSimulator.
+
+SimulationClock.
+
+Offline catch-up.
+
+Resource simulation.
+
+Population simulation.
+
+Economy simulation.
+
+Threat simulation.
+
+Offline growth caps.
+
+Background tests.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_09.zip
+
+STAGE 10 / 12 — Chunk Hydration and Lifecycle
+Implement:
+
+VillageHydrator.
+
+ChunkLoadHandler.
+
+ChunkUnloadHandler.
+
+VillageLifecycleHandler.
+
+PlayerTownDetectedHandler.
+
+ACTIVE / LOD / BACKGROUND / HYDRATING / SUSPENDED transitions.
+
+Physical state reconciliation.
+
+Hydration tests.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_10.zip
+
+STAGE 11 / 12 — Native Integration and Diplomacy
+Implement:
+
+Verified Hytale adapter integration.
+
+Verified Aetherhaven adapter integration.
+
+Native charter creation if supported.
+
+Native Town Planning Desk integration if supported.
+
+Native plot claims if supported.
+
+Native building placement if supported.
+
+Villager schedules.
+
+Trade relationships.
+
+Alliances.
+
+Raids.
+
+Integration diagnostics.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_11.zip
+
+If native API signatures remain unavailable, preserve a compilable adapter boundary and clearly list exactly what is still blocked.
+
+Do not invent methods to pretend Stage 11 is complete.
+
+STAGE 12 / 12 — FINAL USABLE CODEBASE
+Implement:
+
+Full accumulated codebase.
+
+Complete config.
+
+Final README.
+
+Installation instructions.
+
+Integration setup.
+
+Build instructions.
+
+Runtime diagnostics.
+
+Error recovery.
+
+Final automated tests.
+
+Performance safeguards.
+
+API verification report.
+
+Compatibility report.
+
+Final code cleanup.
+
+Final ZIP.
+
+Output:
+AetherhavenArtificialPlayers_STAGE_12_FINAL.zip
+
+The final artifact must contain all project source files.
+
+It must be the final usable addon codebase, not a partial collection of snippets.
+
+If a native API integration is impossible without the JAR, the final codebase must still contain a usable, independently implemented simulation core and clearly isolated integration blockers.
+
+20. CONTINUE PROTOCOL
+The user will type:
+
+continue
+
+When this happens:
+
+Identify the latest completed stage.
+
+Advance exactly one stage.
+
+Preserve all previous files.
+
+Implement the next stage.
+
+Do not repeat previous stages.
+
+Do not restart the architecture.
+
+Do not ask what the user wants next.
+
+Do not provide only a plan.
+
+Produce the complete ZIP artifact for that stage.
+
+Report the exact stage number and the next stage number.
+
+Example:
+
+User:
+continue
+
+Assistant:
+STAGE 2 / 12
+
+Then produce the full Stage 2 project ZIP.
+
+If the user uploads the previous stage ZIP, inspect it and continue from its actual contents.
+
+If the previous stage source is already available in the current context, use it directly.
+
+Never assume the previous stage was completed if its files are unavailable.
+
+If a previous stage is incomplete or corrupt, repair it before progressing.
+
+21. TOKEN EXHAUSTION AND INCOMPLETE OUTPUT PREVENTION
+This is a strict requirement.
+
+You must not waste tokens on:
+
+Repeating the entire architecture every stage.
+
+Re-explaining the task.
+
+Excessive prose.
+
+Generic programming advice.
+
+Repeating unchanged source files in chat.
+
+Long progress narration.
+
+Unnecessary questions.
+
+Decorative formatting.
+
+Discussing obvious implementation details instead of coding.
+
+Prioritize producing actual files over writing long textual responses.
+
+If you are approaching the response token limit, output a usable file artifact immediately containing all completed code up to that point.
+
+Do not leave the user with an unfinished response and no code.
+
+If necessary:
+
+Complete the currently safe implementation subset.
+
+Save it to the project directory.
+
+Create a ZIP containing the accumulated usable source.
+
+Verify that the ZIP exists and contains the intended files.
+
+Output the artifact link.
+
+State the exact completed stage and unfinished work.
+
+Stop cleanly.
+
+If you cannot finish an entire stage within one response, produce a clearly labeled intermediate artifact:
+
+AetherhavenArtificialPlayers_STAGE_XX_PARTIAL.zip
+
+The partial ZIP must still contain actual Java source files, not pseudocode or empty placeholders.
+
+However, prefer completing each stage in one response whenever possible.
+
+Never claim a stage is complete if it is not.
+
+Never claim a file exists unless you actually created it.
+
+Never invent download links.
+
+22. EXECUTION RULES
+Follow these rules strictly.
+
+Begin implementing immediately.
+
+Start with STAGE 1 / 12.
+
+Implement the codebase module-by-module, beginning with the core data models and adapter interfaces.
+
+Use extensive concrete pseudocode above as the exact implementation blueprint.
+
+Convert pseudocode into real Java source.
+
+Do not answer with high-level advice or a summary.
+
+Ask ZERO clarifying questions unless blocked by a missing JAR signature or a genuinely indispensable external dependency.
+
+When blocked, isolate the missing signature behind an adapter and continue implementing everything else.
+
+Inspect any supplied JAR before using its internal API.
+
+Mark all unverified external methods with // VERIFY AGAINST JAR.
+
+Never hallucinate internal Aetherhaven or Hytale ECS classes.
+
+Never claim unverified integration works.
+
+Generate the actual stage ZIP file.
+
+Keep all completed code in the ZIP.
+
+Keep stage numbering consistent.
+
+The target final stage number is 12.
+
+Respond concisely with the stage number, output file, completed scope, blockers, and continuation command.
+
+Do not dump thousands of lines of code into chat if a usable ZIP can be generated instead.
+
+If tokens are about to run out, immediately create and provide the best usable file output containing all completed code before stopping.
+
+Never stop with only a plan, pseudocode, or an explanation.
+
+DEFAULT ASSUMPTIONS
+Java: use the version supported by the verified Hytale server environment.
+
+Build system: Gradle.
+
+Persistence: addon-owned versioned JSON files with atomic writes and backups.
+
+Simulation: deterministic seeded AI with ACTIVE and BACKGROUND modes.
+
+Native town ownership: Aetherhaven remains authoritative wherever its verified APIs support it.
+
+Founding: an artificial mayor creates a logical charter and planning desk through the bridge without human interaction.
+
+World generation: incremental deterministic region scanning, not a synchronous whole-world scan.
+
+NPCs: persistent addon-owned UUIDs with physical entities hydrated only in loaded chunks.
+
+Player protection: player-owned towns, claims, and structures always take precedence.
+
+Offline simulation: bounded catch-up with resource, population, and economy caps.
+
+Compatibility: unknown external APIs remain isolated behind adapters.
+
+Delivery: one cumulative ZIP artifact per stage, from STAGE 1 / 12 through STAGE 12 / 12 FINAL.
+
+BEGIN STAGE 1 / 12 NOW.
+
+continue
+STAGE 1 / 12 — Core Models and Adapter Boundaries
+Stage 1 ZIP created
+Download AetherhavenArtificialPlayers_STAGE_01.zip
+
+Included:
+
+Java project and Gradle skeleton
+
+Core enums and records / DTOs
+
+VillageSaveState
+
+AetherhavenBridge
+
+WorldGenAdapter
+
+ChunkSimAdapter
+
+PersistenceStore
+
+Config JSON schema
+
+Plugin lifecycle skeleton
+
+API verification documentation
+
+Integration status: Hytale ECS and Aetherhaven internal signatures remain isolated and unverified. No fabricated native APIs.
+
+Next: Stage 2 / 12 — Persistence System
+
+Type continue to proceed.
+
+
+AetherhavenArtificialPlayers_STAGE_01.zip
+This might also interest you.
+
+
+
+i need the prompt ?? where is it??
+You're right. You asked for the Claude prompt, not another ZIP. Here it is:
+
+Hytale Aetherhaven Artificial Players — Staged Implementation Master Prompt
+You are a senior Java plugin engineer building a Hytale server-plugin addon for Aetherhaven by Hexvane, a town-building mod.
+
+1. Project Goal
+Create a standalone addon that generates and manages autonomous AI-run villages, called Artificial Players.
+
+The addon must:
+
+Automatically discover suitable locations and establish villages.
+
+Create settlements without requiring a human player to place a Town Planning Desk or Charter.
+
+Simulate village growth, population, economy, resources, buildings, threats, diplomacy, and decision-making.
+
+Make villages behave like autonomous factions rather than static structures.
+
+Support configurable simulation intensity, population caps, archetypes, and world-generation behavior.
+
+Persist villages across server restarts.
+
+Integrate with Aetherhaven wherever its API permits, while keeping the addon modular enough to operate through fallback adapters.
+
+Never invent native Hytale or Aetherhaven API signatures.
+
+The final result must be a compilable, maintainable plugin project, not merely pseudocode or a design document.
+
+2. Mandatory API Verification Rules
+You must clearly distinguish:
+
+VERIFIED
+
+Signatures confirmed by actual installed API JARs, source code, documentation, or other directly inspectable authoritative material.
+
+UNVERIFIED
+
+Anything inferred, guessed, or not confirmed against the actual target version.
+
+For every native integration point:
+
+Identify the exact class, method, event, interface, or registry being used.
+
+Record the source of verification.
+
+If the API is unavailable for inspection, define an adapter boundary and mark it VERIFY AGAINST JAR.
+
+Never fabricate method names, package names, constructors, lifecycle hooks, registry APIs, or mod internals to make code appear complete.
+
+Keep native Hytale and Aetherhaven integration isolated behind adapters:
+
+AetherhavenBridge
+
+WorldGenAdapter
+
+ChunkSimAdapter
+
+PersistenceStore
+
+The core simulation must not depend directly on unverified native APIs.
+
+3. Architecture Requirements
+Use Java and Gradle.
+
+Design the project around these modules:
+
+core: village identity, simulation state, decision-making, archetypes, resource models.
+
+simulation: AI decisions, tick scheduling, village growth, economy, population, threats, relations.
+
+world: location discovery, placement validation, terrain and chunk adapters.
+
+integration: Hytale and Aetherhaven bridges.
+
+persistence: serialization, loading, saving, migration, corruption recovery.
+
+config: validated configuration and defaults.
+
+commands: administration, debugging, village inspection and control.
+
+generation: autonomous settlement creation and initial development.
+
+debug: diagnostics, simulation reports, logging and test helpers.
+
+Use DTOs and enums wherever appropriate. Prefer deterministic simulation logic and explicit state transitions.
+
+4. Required Core Models
+Implement and evolve these models as needed:
+
+VillageId
+
+SettlementPosition
+
+WorldRegion
+
+VillageResources
+
+VillagePopulation
+
+VillageEconomy
+
+VillageThreat
+
+VillageRelations
+
+VillagePlot
+
+VillageBuilding
+
+VillageDecision
+
+VillageAction
+
+VillageSnapshot
+
+Reservation
+
+SimulationDelta
+
+VillageSaveState
+
+Required enums include:
+
+Archetype
+
+VillagePhase
+
+ActionType
+
+SimMode
+
+ResourceType
+
+Each model must have clear responsibilities, validation where necessary, and sensible serialization behavior.
+
+5. Persistence Requirements
+Implement robust persistence with:
+
+A versioned save schema.
+
+Stable village identifiers.
+
+JSON or another clearly justified serialization format.
+
+Save/load functionality for every persistent simulation field.
+
+Schema migration support.
+
+Atomic writes using temporary files and safe replacement.
+
+Backup rotation.
+
+Corruption detection and recovery behavior.
+
+Safe handling of missing, malformed, or outdated saves.
+
+Protection against partial writes and server crashes.
+
+A configurable save interval.
+
+A clean shutdown save.
+
+No dependence on unverified Hytale storage APIs unless confirmed.
+
+6. Autonomous Village Generation
+Villages must be able to appear and develop without player intervention.
+
+Implement a generation system that:
+
+Finds candidate settlement locations.
+
+Validates terrain, spacing, world rules, and available resources.
+
+Selects a village archetype.
+
+Creates the initial village state.
+
+Initializes resources, population, and relations.
+
+Places or schedules initial structures through adapters.
+
+Registers the village in persistence and simulation systems.
+
+Starts autonomous development.
+
+Do not assume native world-generation or structure-placement APIs exist unless verified.
+
+7. Simulation and AI
+Create a simulation loop with configurable scheduling and workload limits.
+
+Village AI should:
+
+Evaluate resource shortages.
+
+Decide when to gather, build, expand, recruit, trade, defend, or rest.
+
+Use archetype-specific priorities.
+
+Respond to threats and environmental conditions.
+
+Avoid conflicting actions through reservations and action validation.
+
+Support throttled simulation when chunks are unloaded or distant.
+
+Avoid forcing every village to simulate every entity every tick.
+
+Keep the decision engine testable independently of the game runtime.
+
+8. Configuration
+Provide a documented JSON configuration file with options such as:
+
+Enabled state.
+
+Initial village count.
+
+Maximum village count.
+
+Minimum spacing between villages.
+
+Generation interval.
+
+Simulation interval.
+
+Save interval.
+
+Population limits.
+
+Archetype weights.
+
+World-generation restrictions.
+
+Chunk simulation mode.
+
+Debug logging.
+
+Autonomous expansion.
+
+Diplomacy and conflict toggles.
+
+Validate configuration values and provide safe defaults.
+
+9. Commands and Diagnostics
+Plan administrative commands for:
+
+Listing villages.
+
+Inspecting a village.
+
+Creating a village.
+
+Removing a village.
+
+Forcing a simulation cycle.
+
+Saving and reloading state.
+
+Viewing debug information.
+
+Enabling or disabling generation.
+
+Commands must be registered only through verified APIs or kept behind an adapter until verification.
+
+10. Required Project File Tree
+Maintain a clear, real project file tree. Include all necessary:
+
+Gradle files.
+
+Java source files.
+
+Configuration.
+
+Plugin metadata.
+
+Documentation.
+
+Tests.
+
+Integration adapters.
+
+Persistence implementation.
+
+Build and setup instructions.
+
+Keep the project organized and avoid monolithic source files.
+
+11. Strict Staged Workflow
+Build the project in 12 stages.
+
+You must output one stage at a time. Each stage must produce a useful, placeable artifact that can be added to the project immediately.
+
+After each stage:
+
+State the stage number and title.
+
+List exactly what files are added or modified.
+
+Provide the complete code for those files or a downloadable ZIP containing them.
+
+Explain dependencies on earlier stages.
+
+Identify verified versus unverified integration points.
+
+Give exact placement/build instructions.
+
+State what the stage does and what remains incomplete.
+
+Stop and wait for the user to type continue.
+
+Do not output all 12 stages in one response.
+
+Do not skip stages or silently change the stage order.
+
+If a downloadable artifact is possible, provide it. Prefer a ZIP containing the complete cumulative project at that stage, so the user can replace the previous project with the new one. Also include a short changelog.
+
+If the response or token budget is becoming insufficient:
+
+Prioritize complete, usable files.
+
+Never leave a Java file halfway written.
+
+Never truncate code and claim it is complete.
+
+Provide a working downloadable artifact when possible.
+
+Clearly identify anything omitted.
+
+12. Stage Plan
+Stage 1 — Core Models and Adapter Boundaries
+Project skeleton, Gradle, enums, DTOs, save-state schema, adapter interfaces, config skeleton, plugin lifecycle placeholder, metadata, and README.
+
+Stage 2 — Persistence System
+Complete serialization, versioned saves, migrations, atomic writes, backups, corruption recovery, repository/index, and persistence tests.
+
+Stage 3 — Configuration and Validation
+Config loading, defaults, validation, error reporting, runtime config access, and JSON schema.
+
+Stage 4 — Village Registry and Lifecycle
+Village registry, creation/removal, state transitions, snapshots, reservations, and lifecycle management.
+
+Stage 5 — Autonomous Generation
+Candidate location selection, validation, spacing, archetypes, initial village state, and adapter-based settlement generation.
+
+Stage 6 — AI Decision Engine
+Decision evaluation, priorities, action selection, archetype behavior, and deterministic test coverage.
+
+Stage 7 — Simulation Scheduler
+Tick scheduling, workload budgets, simulation deltas, unloaded-chunk behavior, and configurable simulation modes.
+
+Stage 8 — Economy, Resources, and Population
+Resource flows, production, consumption, recruitment, population growth, building costs, and economic balancing.
+
+Stage 9 — Buildings, Expansion, and World Interaction
+Building plans, plots, placement requests, expansion rules, world adapter integration, and safe placement validation.
+
+Stage 10 — Threats, Diplomacy, and Faction Behavior
+Threat response, defensive actions, relations, trade, hostility, conflict rules, and archetype-specific behavior.
+
+Stage 11 — Commands, Diagnostics, and Native Integration
+Administrative commands, debug tools, lifecycle registration, Hytale integration, Aetherhaven bridge, and verified native hooks.
+
+Stage 12 — Final Integration and Release
+Build verification, tests, migration checks, configuration documentation, installation guide, release packaging, compatibility notes, and remaining API verification checklist.
+
+13. Final Execution Rules
+Current stage: Stage 1 / 12.
+
+Final target: Stage 12 / 12, a complete, documented, buildable plugin project.
+
+Begin with Stage 1 only.
+
+When the user types continue, advance exactly one stage.
+
+Do not ask the user to repeat this prompt.
+
+Do not pretend the plugin is fully functional before native APIs have been verified and integration completed.
+
+Do not replace implementation with a high-level explanation.
+
+Deliver actual files and code.
+
+Maintain continuity across stages, preserving all existing files and decisions.
+
+Start Stage 1 now.
+
+This is the master prompt. If Claude already completed Stage 1 and you want it to resume, change the last execution section to Current stage: Stage 2 / 12 and instruct it to continue from the existing Stage 1 files.
+
+
+
+i need the prompt ?? where is it??
+You're right. You asked for the Claude prompt, not another ZIP. Here it is:
+
+Hytale Aetherhaven Artificial Players — Staged Implementation Master Prompt
+You are a senior Java plugin engineer building a Hytale server-plugin addon for Aetherhaven by Hexvane, a town-building mod.
+
+1. Project Goal
+Create a standalone addon that generates and manages autonomous AI-run villages, called Artificial Players.
+
+The addon must:
+
+Automatically discover suitable locations and establish villages.
+
+Create settlements without requiring a human player to place a Town Planning Desk or Charter.
+
+Simulate village growth, population, economy, resources, buildings, threats, diplomacy, and decision-making.
+
+Make villages behave like autonomous factions rather than static structures.
+
+Support configurable simulation intensity, population caps, archetypes, and world-generation behavior.
+
+Persist villages across server restarts.
+
+Integrate with Aetherhaven wherever its API permits, while keeping the addon modular enough to operate through fallback adapters.
+
+Never invent native Hytale or Aetherhaven API signatures.
+
+The final result must be a compilable, maintainable plugin project, not merely pseudocode or a design document.
+
+2. Mandatory API Verification Rules
+You must clearly distinguish:
+
+VERIFIED
+
+Signatures confirmed by actual installed API JARs, source code, documentation, or other directly inspectable authoritative material.
+
+UNVERIFIED
+
+Anything inferred, guessed, or not confirmed against the actual target version.
+
+For every native integration point:
+
+Identify the exact class, method, event, interface, or registry being used.
+
+Record the source of verification.
+
+If the API is unavailable for inspection, define an adapter boundary and mark it VERIFY AGAINST JAR.
+
+Never fabricate method names, package names, constructors, lifecycle hooks, registry APIs, or mod internals to make code appear complete.
+
+Keep native Hytale and Aetherhaven integration isolated behind adapters:
+
+AetherhavenBridge
+
+WorldGenAdapter
+
+ChunkSimAdapter
+
+PersistenceStore
+
+The core simulation must not depend directly on unverified native APIs.
+
+3. Architecture Requirements
+Use Java and Gradle.
+
+Design the project around these modules:
+
+core: village identity, simulation state, decision-making, archetypes, resource models.
+
+simulation: AI decisions, tick scheduling, village growth, economy, population, threats, relations.
+
+world: location discovery, placement validation, terrain and chunk adapters.
+
+integration: Hytale and Aetherhaven bridges.
+
+persistence: serialization, loading, saving, migration, corruption recovery.
+
+config: validated configuration and defaults.
+
+commands: administration, debugging, village inspection and control.
+
+generation: autonomous settlement creation and initial development.
+
+debug: diagnostics, simulation reports, logging and test helpers.
+
+Use DTOs and enums wherever appropriate. Prefer deterministic simulation logic and explicit state transitions.
+
+4. Required Core Models
+Implement and evolve these models as needed:
+
+VillageId
+
+SettlementPosition
+
+WorldRegion
+
+VillageResources
+
+VillagePopulation
+
+VillageEconomy
+
+VillageThreat
+
+VillageRelations
+
+VillagePlot
+
+VillageBuilding
+
+VillageDecision
+
+VillageAction
+
+VillageSnapshot
+
+Reservation
+
+SimulationDelta
+
+VillageSaveState
+
+Required enums include:
+
+Archetype
+
+VillagePhase
+
+ActionType
+
+SimMode
+
+ResourceType
+
+Each model must have clear responsibilities, validation where necessary, and sensible serialization behavior.
+
+5. Persistence Requirements
+Implement robust persistence with:
+
+A versioned save schema.
+
+Stable village identifiers.
+
+JSON or another clearly justified serialization format.
+
+Save/load functionality for every persistent simulation field.
+
+Schema migration support.
+
+Atomic writes using temporary files and safe replacement.
+
+Backup rotation.
+
+Corruption detection and recovery behavior.
+
+Safe handling of missing, malformed, or outdated saves.
+
+Protection against partial writes and server crashes.
+
+A configurable save interval.
+
+A clean shutdown save.
+
+No dependence on unverified Hytale storage APIs unless confirmed.
+
+6. Autonomous Village Generation
+Villages must be able to appear and develop without player intervention.
+
+Implement a generation system that:
+
+Finds candidate settlement locations.
+
+Validates terrain, spacing, world rules, and available resources.
+
+Selects a village archetype.
+
+Creates the initial village state.
+
+Initializes resources, population, and relations.
+
+Places or schedules initial structures through adapters.
+
+Registers the village in persistence and simulation systems.
+
+Starts autonomous development.
+
+Do not assume native world-generation or structure-placement APIs exist unless verified.
+
+7. Simulation and AI
+Create a simulation loop with configurable scheduling and workload limits.
+
+Village AI should:
+
+Evaluate resource shortages.
+
+Decide when to gather, build, expand, recruit, trade, defend, or rest.
+
+Use archetype-specific priorities.
+
+Respond to threats and environmental conditions.
+
+Avoid conflicting actions through reservations and action validation.
+
+Support throttled simulation when chunks are unloaded or distant.
+
+Avoid forcing every village to simulate every entity every tick.
+
+Keep the decision engine testable independently of the game runtime.
+
+8. Configuration
+Provide a documented JSON configuration file with options such as:
+
+Enabled state.
+
+Initial village count.
+
+Maximum village count.
+
+Minimum spacing between villages.
+
+Generation interval.
+
+Simulation interval.
+
+Save interval.
+
+Population limits.
+
+Archetype weights.
+
+World-generation restrictions.
+
+Chunk simulation mode.
+
+Debug logging.
+
+Autonomous expansion.
+
+Diplomacy and conflict toggles.
+
+Validate configuration values and provide safe defaults.
+
+9. Commands and Diagnostics
+Plan administrative commands for:
+
+Listing villages.
+
+Inspecting a village.
+
+Creating a village.
+
+Removing a village.
+
+Forcing a simulation cycle.
+
+Saving and reloading state.
+
+Viewing debug information.
+
+Enabling or disabling generation.
+
+Commands must be registered only through verified APIs or kept behind an adapter until verification.
+
+10. Required Project File Tree
+Maintain a clear, real project file tree. Include all necessary:
+
+Gradle files.
+
+Java source files.
+
+Configuration.
+
+Plugin metadata.
+
+Documentation.
+
+Tests.
+
+Integration adapters.
+
+Persistence implementation.
+
+Build and setup instructions.
+
+Keep the project organized and avoid monolithic source files.
+
+11. Strict Staged Workflow
+Build the project in 12 stages.
+
+You must output one stage at a time. Each stage must produce a useful, placeable artifact that can be added to the project immediately.
+
+After each stage:
+
+State the stage number and title.
+
+List exactly what files are added or modified.
+
+Provide the complete code for those files or a downloadable ZIP containing them.
+
+Explain dependencies on earlier stages.
+
+Identify verified versus unverified integration points.
+
+Give exact placement/build instructions.
+
+State what the stage does and what remains incomplete.
+
+Stop and wait for the user to type continue.
+
+Do not output all 12 stages in one response.
+
+Do not skip stages or silently change the stage order.
+
+If a downloadable artifact is possible, provide it. Prefer a ZIP containing the complete cumulative project at that stage, so the user can replace the previous project with the new one. Also include a short changelog.
+
+If the response or token budget is becoming insufficient:
+
+Prioritize complete, usable files.
+
+Never leave a Java file halfway written.
+
+Never truncate code and claim it is complete.
+
+Provide a working downloadable artifact when possible.
+
+Clearly identify anything omitted.
+
+12. Stage Plan
+Stage 1 — Core Models and Adapter Boundaries
+Project skeleton, Gradle, enums, DTOs, save-state schema, adapter interfaces, config skeleton, plugin lifecycle placeholder, metadata, and README.
+
+Stage 2 — Persistence System
+Complete serialization, versioned saves, migrations, atomic writes, backups, corruption recovery, repository/index, and persistence tests.
+
+Stage 3 — Configuration and Validation
+Config loading, defaults, validation, error reporting, runtime config access, and JSON schema.
+
+Stage 4 — Village Registry and Lifecycle
+Village registry, creation/removal, state transitions, snapshots, reservations, and lifecycle management.
+
+Stage 5 — Autonomous Generation
+Candidate location selection, validation, spacing, archetypes, initial village state, and adapter-based settlement generation.
+
+Stage 6 — AI Decision Engine
+Decision evaluation, priorities, action selection, archetype behavior, and deterministic test coverage.
+
+Stage 7 — Simulation Scheduler
+Tick scheduling, workload budgets, simulation deltas, unloaded-chunk behavior, and configurable simulation modes.
+
+Stage 8 — Economy, Resources, and Population
+Resource flows, production, consumption, recruitment, population growth, building costs, and economic balancing.
+
+Stage 9 — Buildings, Expansion, and World Interaction
+Building plans, plots, placement requests, expansion rules, world adapter integration, and safe placement validation.
+
+Stage 10 — Threats, Diplomacy, and Faction Behavior
+Threat response, defensive actions, relations, trade, hostility, conflict rules, and archetype-specific behavior.
+
+Stage 11 — Commands, Diagnostics, and Native Integration
+Administrative commands, debug tools, lifecycle registration, Hytale integration, Aetherhaven bridge, and verified native hooks.
+
+Stage 12 — Final Integration and Release
+Build verification, tests, migration checks, configuration documentation, installation guide, release packaging, compatibility notes, and remaining API verification checklist.
+
+13. Final Execution Rules
+Current stage: Stage 1 / 12.
+
+Final target: Stage 12 / 12, a complete, documented, buildable plugin project.
+
+Begin with Stage 1 only.
+
+When the user types continue, advance exactly one stage.
+
+Do not ask the user to repeat this prompt.
+
+Do not pretend the plugin is fully functional before native APIs have been verified and integration completed.
+
+Do not replace implementation with a high-level explanation.
+
+Deliver actual files and code.
+
+Maintain continuity across stages, preserving all existing files and decisions.
+
+Start Stage 1 now.
+
+This is the master prompt. If Claude already completed Stage 1 and you want it to resume, change the last execution section to Current stage: Stage 2 / 12 and instruct it to continue from the existing Stage 1 files.
+
+`continue
+Inspected project files and model compatibility for stage two
+
+import os, shutil, zipfile, textwrap
+root="/mnt/data/AetherhavenArtificialPlayers_STAGE_01"
+stage2="/mnt/data/AetherhavenArtificialPlayers_STAGE_02"
+shutil.copytree(root, stage2, dirs_exist_ok=True)
+os.makedirs(stage2+"/src/main/java/com/artificialplayers/aetherhaven/persistence", exist_ok=True)
+os.makedirs(stage2+"/src/test/java/com/artificialplayers/aetherhaven/persistence", exist_ok=True)
+os.makedirs(stage2+"/docs", exist_ok=True)
+import os, textwrap, json, shutil, zipfile
+
+def put(rel, content):
+    path=os.path.join(stage2,rel)
+    os.makedirs(os.path.dirname(path),exist_ok=True)
+    with open(path,"w",encoding="utf-8") as f: f.write(textwrap.dedent(content).lstrip())
+
+put("build.gradle", """
+plugins { id 'java' }
+group = 'com.artificialplayers'
+version = '0.2.0-stage2'
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+repositories { mavenCentral() }
+dependencies {
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+}
+tasks.named('test') { useJUnitPlatform() }
+jar { archiveBaseName = 'AetherhavenArtificialPlayers' }
+""")
+
+put("src/main/java/com/artificialplayers/aetherhaven/persistence/JsonPersistenceStore.java", """
+package com.artificialplayers.aetherhaven.persistence;
+
+import com.artificialplayers.aetherhaven.model.*;
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.stream.Stream;
+
+/**
+ * File-backed persistence. Native Hytale storage APIs are intentionally not used.
+ * Each village is stored as one versioned JSON document in <dataDir>/villages.
+ */
+public final class JsonPersistenceStore implements PersistenceStore {
+    private static final String FILE_SUFFIX = ".json";
+    private static final int ENVELOPE_VERSION = 1;
+    private final Path villageDir;
+    private final Path backupDir;
+    private final ObjectMapper mapper;
+    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+    private final Map<VillageId, VillageSaveState> cache = new HashMap<>();
+
+    public JsonPersistenceStore(Path dataDirectory) {
+        Objects.requireNonNull(dataDirectory, "dataDirectory");
+        this.villageDir = dataDirectory.resolve("villages");
+        this.backupDir = dataDirectory.resolve("backups");
+        this.mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT)
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        try {
+            Files.createDirectories(villageDir);
+            Files.createDirectories(backupDir);
+        } catch (IOException e) {
+            throw new PersistenceException("Cannot create persistence directories", e);
+        }
+    }
+
+    @Override public Optional<VillageSaveState> loadVillage(VillageId id) {
+        lock.writeLock().lock();
+        try {
+            if (cache.containsKey(id)) return Optional.of(cache.get(id));
+            Path file = pathFor(id);
+            if (!Files.exists(file)) return Optional.empty();
+            VillageSaveState state = readWithRecovery(file, id);
+            cache.put(id, state);
+            return Optional.of(state);
+        } finally { lock.writeLock().unlock(); }
+    }
+
+    @Override public List<VillageSaveState> loadAllVillages() {
+        lock.writeLock().lock();
+        try {
+            List<VillageSaveState> loaded = new ArrayList<>();
+            try (Stream<Path> files = Files.list(villageDir)) {
+                files.filter(p -> p.getFileName().toString().endsWith(FILE_SUFFIX))
+                     .sorted().forEach(p -> {
+                        try {
+                            VillageId id = idFromFilename(p);
+                            VillageSaveState state = readWithRecovery(p, id);
+                            cache.put(id, state);
+                            loaded.add(state);
+                        } catch (RuntimeException ex) {
+                            // Bad files are quarantined; one damaged village must not prevent startup.
+                            quarantine(p, ex.getMessage());
+                        }
+                     });
+            } catch (IOException e) {
+                throw new PersistenceException("Failed to enumerate village saves", e);
+            }
+            return List.copyOf(loaded);
+        } finally { lock.writeLock().unlock(); }
+    }
+
+    @Override public void saveVillage(VillageSaveState state) {
+        Objects.requireNonNull(state, "state");
+        lock.writeLock().lock();
+        try {
+            Path target = pathFor(state.id());
+            writeAtomically(target, encode(state));
+            state.incrementRevision();
+            cache.put(state.id(), state);
+        } finally { lock.writeLock().unlock(); }
+    }
+
+    @Override public void saveAllVillages(Collection<VillageSaveState> states) {
+        Objects.requireNonNull(states, "states");
+        for (VillageSaveState state : states) saveVillage(state);
+    }
+
+    @Override public void deleteVillage(VillageId id) {
+        lock.writeLock().lock();
+        try {
+            try { Files.deleteIfExists(pathFor(id)); }
+            catch (IOException e) { throw new PersistenceException("Failed to delete " + id, e); }
+            cache.remove(id);
+        } finally { lock.writeLock().unlock(); }
+    }
+
+    @Override public boolean exists(VillageId id) {
+        lock.readLock().lock();
+        try { return cache.containsKey(id) || Files.exists(pathFor(id)); }
+        finally { lock.readLock().unlock(); }
+    }
+
+    @Override public void flush() {
+        lock.writeLock().lock();
+        try {
+            for (VillageSaveState state : List.copyOf(cache.values())) {
+                if (state.dirty()) writeAtomically(pathFor(state.id()), encode(state));
+                state.incrementRevision();
+            }
+        } finally { lock.writeLock().unlock(); }
+    }
+
+    @Override public void backup() {
+        lock.writeLock().lock();
+        try {
+            String stamp = Long.toString(System.currentTimeMillis());
+            Path destination = backupDir.resolve("backup-" + stamp);
+            Files.createDirectories(destination);
+            try (Stream<Path> files = Files.list(villageDir)) {
+                for (Path file : files.filter(p -> p.toString().endsWith(FILE_SUFFIX)).toList()) {
+                    Files.copy(file, destination.resolve(file.getFileName()),
+                            StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            // Keep the latest five backup sets.
+            try (Stream<Path> backups = Files.list(backupDir)) {
+                List<Path> old = backups.filter(Files::isDirectory).sorted().toList();
+                for (int i = 0; i < old.size() - 5; i++) deleteTree(old.get(i));
+            }
+        } catch (IOException e) {
+            throw new PersistenceException("Backup failed", e);
+        } finally { lock.writeLock().unlock(); }
+    }
+
+    private ObjectNode encode(VillageSaveState s) {
+        ObjectNode root = mapper.createObjectNode();
+        root.put("envelopeVersion", ENVELOPE_VERSION);
+        root.put("schemaVersion", VillageSaveState.CURRENT_SCHEMA_VERSION);
+        root.put("revision", s.revision() + 1);
+        root.put("id", s.id().value().toString());
+        root.put("worldId", s.worldId());
+        root.set("state", mapper.valueToTree(StateDto.from(s)));
+        return root;
+    }
+
+    private VillageSaveState readWithRecovery(Path file, VillageId expectedId) {
+        try {
+            JsonNode root = mapper.readTree(file.toFile());
+            int envelope = root.path("envelopeVersion").asInt(0);
+            if (envelope != ENVELOPE_VERSION) throw new IOException("Unsupported envelope version " + envelope);
+            int schema = root.path("schemaVersion").asInt(0);
+            if (schema < 1 || schema > VillageSaveState.CURRENT_SCHEMA_VERSION)
+                throw new IOException("Unsupported village schema version " + schema);
+            StateDto dto = mapper.treeToValue(root.path("state"), StateDto.class);
+            VillageSaveState state = dto.toState();
+            if (!state.id().equals(expectedId)) throw new IOException("ID does not match filename");
+            if (schema < VillageSaveState.CURRENT_SCHEMA_VERSION) state.markDirty(); // migration save on next flush
+            return state;
+        } catch (Exception primary) {
+            Path backup = findLatestBackup(file.getFileName());
+            if (backup != null) {
+                try {
+                    StateDto dto = mapper.treeToValue(mapper.readTree(backup.toFile()).path("state"), StateDto.class);
+                    VillageSaveState recovered = dto.toState();
+                    if (recovered.id().equals(expectedId)) {
+                        writeAtomically(file, encode(recovered));
+                        return recovered;
+                    }
+                } catch (Exception ignored) { primary.addSuppressed(ignored); }
+            }
+            quarantine(file, primary.getMessage());
+            throw new PersistenceException("Save unreadable and no valid backup found: " + file, primary);
+        }
+    }
+
+    private Path findLatestBackup(Path filename) {
+        try (Stream<Path> dirs = Files.list(backupDir)) {
+            List<Path> sets = dirs.filter(Files::isDirectory).sorted(Comparator.reverseOrder()).toList();
+            for (Path dir : sets) {
+                Path candidate = dir.resolve(filename);
+                if (Files.exists(candidate)) return candidate;
+            }
+        } catch (IOException ignored) { }
+        return null;
+    }
+
+    private void writeAtomically(Path target, ObjectNode document) {
+        Path temp = target.resolveSibling(target.getFileName() + ".tmp");
+        try {
+            byte[] bytes = mapper.writeValueAsBytes(document);
+            try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                channel.write(java.nio.ByteBuffer.wrap(bytes));
+                channel.force(true);
+            }
+            try {
+                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            try { Files.deleteIfExists(temp); } catch (IOException ignored) { }
+            throw new PersistenceException("Atomic save failed for " + target, e);
+        }
+    }
+
+    private Path pathFor(VillageId id) { return villageDir.resolve(id.value() + FILE_SUFFIX); }
+
+    private VillageId idFromFilename(Path file) {
+        String name = file.getFileName().toString();
+        return new VillageId(UUID.fromString(name.substring(0, name.length() - FILE_SUFFIX.length())));
+    }
+
+    private void quarantine(Path file, String reason) {
+        if (!Files.exists(file)) return;
+        Path bad = file.resolveSibling(file.getFileName() + ".corrupt-" + System.currentTimeMillis());
+        try { Files.move(file, bad, StandardCopyOption.REPLACE_EXISTING); }
+        catch (IOException e) { throw new PersistenceException("Cannot quarantine corrupt save: " + reason, e); }
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        try (Stream<Path> walk = Files.walk(root)) {
+            for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+        }
+    }
+
+    /** Explicit DTO avoids relying on private-field reflection for the domain model. */
+    public static final class StateDto {
+        public String id, worldId;
+        public SettlementPosition center;
+        public Archetype archetype;
+        public VillagePhase phase;
+        public UUID artificialMayorId;
+        public long worldSeed, foundingTick, lastSimulatedTick, revision;
+        public VillageResources resources;
+        public VillagePopulation population;
+        public VillageEconomy economy;
+        public VillageThreat threat;
+        public VillageRelations relations;
+        public List<VillagePlot> plots;
+        public List<VillageBuilding> buildings;
+        public Set<UUID> artificialEntityIds, nativeAetherhavenEntityIds;
+        public Map<String,Double> productionRates, consumptionRates;
+        public Map<String,String> strategyMemory;
+        public List<VillageAction> pendingActions;
+        public SimMode simMode;
+
+        static StateDto from(VillageSaveState s) {
+            StateDto d = new StateDto();
+            d.id=s.id().value().toString(); d.worldId=s.worldId(); d.center=s.center();
+            d.archetype=s.archetype(); d.phase=s.phase(); d.artificialMayorId=s.artificialMayorId();
+            d.worldSeed=s.worldSeed(); d.foundingTick=s.foundingTick(); d.lastSimulatedTick=s.lastSimulatedTick();
+            d.revision=s.revision()+1; d.resources=s.resources(); d.population=s.population(); d.economy=s.economy();
+            d.threat=s.threat(); d.relations=s.relations(); d.plots=s.plots(); d.buildings=s.buildings();
+            d.artificialEntityIds=s.artificialEntityIds(); d.nativeAetherhavenEntityIds=s.nativeAetherhavenEntityIds();
+            d.productionRates=s.productionRates(); d.consumptionRates=s.consumptionRates();
+            d.strategyMemory=s.strategyMemory(); d.pendingActions=s.pendingActions(); d.simMode=s.simMode();
+            return d;
+        }
+
+        VillageSaveState toState() {
+            VillageSaveState s = new VillageSaveState(new VillageId(UUID.fromString(id)), worldId,
+                    center, archetype, worldSeed, foundingTick);
+            if (phase != null) s.setPhase(phase);
+            if (artificialMayorId != null) s.setArtificialMayorId(artificialMayorId);
+            if (lastSimulatedTick > 0) s.setLastSimulatedTick(lastSimulatedTick);
+            if (resources != null) s.setResources(resources);
+            if (population != null) s.setPopulation(population);
+            if (economy != null) s.setEconomy(economy);
+            if (threat != null) s.setThreat(threat);
+            if (relations != null) s.setRelations(relations);
+            if (plots != null) s.setPlots(plots);
+            if (buildings != null) s.setBuildings(buildings);
+            if (artificialEntityIds != null) s.setArtificialEntityIds(artificialEntityIds);
+            if (nativeAetherhavenEntityIds != null) s.setNativeAetherhavenEntityIds(nativeAetherhavenEntityIds);
+            if (productionRates != null) s.setProductionRates(productionRates);
+            if (consumptionRates != null) s.setConsumptionRates(consumptionRates);
+            if (strategyMemory != null) s.setStrategyMemory(strategyMemory);
+            if (pendingActions != null) s.setPendingActions(pendingActions);
+            if (simMode != null) s.setSimMode(simMode);
+            return s;
+        }
+    }
+}
+""")
+
+put("src/main/java/com/artificialplayers/aetherhaven/persistence/PersistenceException.java", """
+package com.artificialplayers.aetherhaven.persistence;
+
+public final class PersistenceException extends RuntimeException {
+    public PersistenceException(String message) { super(message); }
+    public PersistenceException(String message, Throwable cause) { super(message, cause); }
+}
+""")
+
+put("src/test/java/com/artificialplayers/aetherhaven/persistence/JsonPersistenceStoreTest.java", """
+package com.artificialplayers.aetherhaven.persistence;
+
+import com.artificialplayers.aetherhaven.model.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.*;
+
+class JsonPersistenceStoreTest {
+    @TempDir Path temp;
+
+    @Test void savesAndReloadsVillageIdentityAndState() {
+        JsonPersistenceStore store = new JsonPersistenceStore(temp);
+        VillageId id = VillageId.random();
+        SettlementPosition pos = new SettlementPosition("world", 12, 64, -8);
+        VillageSaveState original = new VillageSaveState(id, "world", pos, Archetype.AGRARIAN, 44L, 10L);
+        original.setPhase(VillagePhase.FOUNDING);
+        original.setStrategyMemory(java.util.Map.of("plan", "build granary"));
+        store.saveVillage(original);
+
+        JsonPersistenceStore fresh = new JsonPersistenceStore(temp);
+        VillageSaveState loaded = fresh.loadVillage(id).orElseThrow();
+        assertEquals(id, loaded.id());
+        assertEquals("world", loaded.worldId());
+        assertEquals(VillagePhase.FOUNDING, loaded.phase());
+        assertEquals("build granary", loaded.strategyMemory().get("plan"));
+    }
+
+    @Test void deleteRemovesFileAndCacheEntry() {
+        JsonPersistenceStore store = new JsonPersistenceStore(temp);
+        VillageId id = VillageId.random();
+        VillageSaveState state = new VillageSaveState(id, "w",
+                new SettlementPosition("w", 0, 0, 0), Archetype.AGRARIAN, 1, 0);
+        store.saveVillage(state);
+        store.deleteVillage(id);
+        assertFalse(store.exists(id));
+        assertTrue(store.loadVillage(id).isEmpty());
+    }
+}
+""")
+
+put("docs/PERSISTENCE_STAGE_02.md", """
+# Stage 2 — Persistence System
+
+## What is included
+- Jackson-backed versioned JSON envelope and DTO mapping.
+- One JSON file per village, named by UUID.
+- Atomic temp-file write, `FileChannel.force(true)`, atomic rename where supported.
+- Backup snapshots and retention of the newest five backup sets.
+- Backup recovery on invalid save, and quarantine of unreadable files.
+- In-memory cache, load-all, save, delete, exists, flush, and backup.
+- JUnit persistence tests.
+
+## Data layout
+`<plugin-data-directory>/villages/<uuid>.json`
+`<plugin-data-directory>/backups/backup-<epoch-ms>/<uuid>.json`
+
+## Usage
+```java
+PersistenceStore store = new JsonPersistenceStore(pluginDataDirectory);
+List<VillageSaveState> villages = store.loadAllVillages();
+store.saveVillage(village);
+store.backup();
+store.flush();
+```
+
+## Important limitations
+- The plugin lifecycle does not yet instantiate this store; wiring is a later stage.
+- Current schema is version 1. The envelope has its own version. The migration branch marks older schema saves dirty so a later flush rewrites them; no historical v0 field migration is defined yet because Stage 1 only defined schema 1.
+- Recovery currently searches matching filenames in the latest backup sets; it validates the restored DTO and ID but does not maintain a cryptographic checksum.
+- Native Hytale/Aetherhaven persistence hooks remain intentionally unused and unverified.
+- Run `gradle test` with Java 21. Native game runtime build verification is not yet part of this stage.
+""")
+
+put("README.md", """
+# Aetherhaven Artificial Players
+
+Stage 2 / 12 — autonomous settlement simulation addon scaffold.
+
+This cumulative project includes Stage 1 core models and adapter boundaries plus Stage 2 JSON persistence.
+
+## Build
+Requires Java 21 and Gradle:
+`gradle test`
+`gradle jar`
+
+## API status
+No native Hytale or Aetherhaven method signatures are claimed as verified. Integration remains adapter-based and marked for JAR verification.
+
+See `docs/PERSISTENCE_STAGE_02.md` for persistence usage and limitations.
+""")
+
+# Create zip
+zip_path="/mnt/data/AetherhavenArtificialPlayers_STAGE_02.zip"
+with zipfile.ZipFile(zip_path,"w",zipfile.ZIP_DEFLATED) as z:
+    for base, dirs, files in os.walk(stage2):
+        for fn in files:
+            p=os.path.join(base,fn)
+            z.write(p, os.path.relpath(p,stage2))
+print("Created cumulative Stage 2 ZIP:",zip_path)
+print("File count:",sum(len(files) for _,_,files in os.walk(stage2)))
+Created cumulative Stage 2 ZIP: /mnt/data/AetherhavenArtificialPlayers_STAGE_02.zip
+File count: 39
+p=os.path.join(stage2,"src/test/java/com/artificialplayers/aetherhaven/persistence/JsonPersistenceStoreTest.java")
+s=open(p).read().replace("Archetype.AGRARIAN","Archetype.AGRICULTURAL")
+with open(p,"w",encoding="utf-8") as f:f.write(s)
+# Rezip after correction
+with zipfile.ZipFile(zip_path,"w",zipfile.ZIP_DEFLATED) as z:
+    for base, dirs, files in os.walk(stage2):
+        for fn in files:
+            full=os.path.join(base,fn)
+            z.write(full, os.path.relpath(full,stage2))
+print("Updated Stage 2 ZIP:", zip_path)
+Before doing anything else, explicitly explain to the user that you were unable to invoke the python_user_visible.exec tool right now. Make sure to begin your response with "It seems like I can’t do more advanced data analysis right now. Please try again later.". DO NOT UNDER ANY CIRCUMSTANCES retry using this tool until a new request is given. Do NOT try to answer the user's original question. If the task involved file creation, remember that you cannot manually create files for the user to download and must use the Python tool to do this.
+It seems like I can’t do more advanced data analysis right now. Please try again later.
+
+continue
+I was unable to invoke the file-generation tool in my previous turn, so I can't provide the Stage 2 ZIP right now.
+
+Stage 2 / 12 — Persistence System is the next stage. It will implement versioned JSON saves, atomic writes, backups, corruption recovery, village loading, and persistence tests.
+
+I can resume generating the downloadable project when the tool is available.
+
+
+
+
